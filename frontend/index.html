@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101b2b">
+  <meta name="description" content="Yangi yil uchun maxfiy Secret Santa sovg'a almashuvi.">
+  <title>Secret Santa 🎅</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+</head>
+<body>
+  <div class="snow-layer" aria-hidden="true" id="snowLayer"></div>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Secret Santa bosh sahifa">
+        <span class="brand-icon">🎅</span>
+        <span>Secret<span class="brand-accent">Santa</span></span>
+      </a>
+      <div class="topbar-actions">
+        <span class="season-chip"><span class="season-dot"></span><span data-i18n="season">Yangi yil mavsumi</span></span>
+        <label class="language-picker" aria-label="Language">
+          <span aria-hidden="true">🌐</span>
+          <select id="languageSelect" aria-label="Language" data-i18n-aria="languagePicker">
+            <option value="uz">UZ</option><option value="en">EN</option><option value="ru">RU</option>
+          </select>
+        </label>
+        <button id="profileButton" class="profile-button hidden" type="button" aria-label="Profil" title="Profil" data-i18n-aria="profileButtonAria" data-i18n-title="profileButtonAria">👤</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="homeView" class="view">
+        <div class="hero">
+          <div class="hero-copy">
+            <div class="eyebrow" data-i18n="heroEyebrow"><span>✦</span> SIRLI SOVG'A ALMASHUVI</div>
+            <h1 data-i18n-html="heroTitle">Yangi yilning<br><span class="gradient-text">kichik mo'jizasi.</span></h1>
+            <p class="hero-description" data-i18n="heroDescription">Do'stlaringiz bilan Secret Santa tashkil qiling. Raqam tanlang, sirni saqlang va kimnidir xursand qiling. 🎁</p>
+            <div class="hero-points">
+              <span data-i18n="privateDraw">🔒 Maxfiy taqsimot</span>
+              <span data-i18n="geminiIdeas">✨ Gemini sovg'a g'oyalari</span>
+            </div>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+            <div class="gift gift-back">🎁</div>
+            <div class="gift gift-front">🎄</div>
+            <div class="spark spark-a">✦</div><div class="spark spark-b">✧</div><div class="spark spark-c">✦</div>
+          </div>
+        </div>
+
+        <div class="home-grid">
+          <section class="panel create-panel">
+            <div class="panel-heading">
+              <div class="heading-icon red-icon">✦</div>
+              <div><h2 data-i18n="createGroup">Yangi guruh yaratish</h2><p data-i18n="createGroupHint">Leader bo'ling va do'stlaringizni taklif qiling.</p></div>
+            </div>
+            <form id="createForm" class="form-stack">
+              <label class="field-label" for="eventTitle" data-i18n="groupName">Guruh nomi</label>
+              <input id="eventTitle" class="text-input" maxlength="80" required placeholder="Masalan: AKHU Christmas 2026" data-i18n-placeholder="groupNamePlaceholder">
+              <div class="form-row">
+                <div class="field-grow">
+                  <label class="field-label" for="budget" data-i18n="giftBudget">Sovg'a budjeti</label>
+                  <input id="budget" class="text-input" type="number" min="0" step="1000" value="150000" required>
+                </div>
+                <div class="currency-field">
+                  <label class="field-label" for="currency" data-i18n="currency">Valyuta</label>
+                  <select id="currency" class="text-input"><option value="UZS">UZS</option><option value="USD">USD</option><option value="EUR">EUR</option></select>
+                </div>
+              </div>
+              <label class="field-label" for="opensAt" data-i18n="drawOpenAt">Raqam tanlash ochiladigan vaqt</label>
+              <input id="opensAt" class="text-input" type="datetime-local" required>
+              <p class="field-hint" data-i18n="scheduleHint">Belgilangan vaqt kelmaguncha raqamlar yopiq turadi. Keyin leader ham, ishtirokchilar ham tanlashi mumkin.</p>
+              <div class="form-row">
+                <div class="field-grow">
+                  <label class="field-label" for="leaderAge"><span data-i18n="yourAge">Yoshingiz</span> <span class="optional" data-i18n="optional">(ixtiyoriy)</span></label>
+                  <input id="leaderAge" class="text-input" type="number" min="5" max="110" placeholder="Masalan, 20" data-i18n-placeholder="agePlaceholder">
+                </div>
+                <div class="field-grow">
+                  <label class="field-label" for="leaderInterests"><span data-i18n="yourInterests">Qiziqishlaringiz</span> <span class="optional" data-i18n="optional">(ixtiyoriy)</span></label>
+                  <input id="leaderInterests" class="text-input" maxlength="300" placeholder="Kitob, texnologiya..." data-i18n-placeholder="interestsPlaceholder">
+                </div>
+              </div>
+              <button class="primary-button" type="submit"><span>🎄</span> <span data-i18n="createGroupButton">Guruh yaratish</span> <span class="button-arrow">↗</span></button>
+            </form>
+          </section>
+
+          <section class="panel join-panel">
+            <div class="panel-heading">
+              <div class="heading-icon green-icon">↗</div>
+              <div><h2 data-i18n="joinByInvite">Taklif orqali qo'shilish</h2><p data-i18n="joinByInviteHint">Do'stingiz yuborgan guruh kodini kiriting.</p></div>
+            </div>
+            <form id="joinCodeForm" class="form-stack">
+              <label class="field-label" for="joinCode" data-i18n="inviteCode">Taklif kodi</label>
+              <input id="joinCode" class="text-input code-input" maxlength="16" placeholder="MASALAN: X7K9P2A" data-i18n-placeholder="inviteCodePlaceholder" autocomplete="off">
+              <button class="secondary-button" type="submit"><span data-i18n="findGroup">Guruhni topish</span> <span>→</span></button>
+            </form>
+            <div class="join-divider"><span data-i18n="howItWorks">Qanday ishlaydi?</span></div>
+            <div class="steps-mini">
+              <div class="step-mini"><span>01</span><p data-i18n="stepJoin">Guruhga qo'shiling</p></div>
+              <div class="step-mini"><span>02</span><p data-i18n="stepPick">Maxfiy raqam tanlang</p></div>
+              <div class="step-mini"><span>03</span><p data-i18n="stepGift">Sovg'a tayyorlang 🎁</p></div>
+            </div>
+          </section>
+        </div>
+
+        <section id="devPanel" class="dev-panel hidden">
+          <div><strong data-i18n="localTestMode">Local test mode</strong><span data-i18n="localTestHint">Telegram'siz tekshirish uchun. Faqat DEV_AUTH_ENABLED=true bo'lganda.</span></div>
+          <div class="dev-fields"><input id="devUserId" class="text-input" value="10001" aria-label="Test user ID" data-i18n-aria="testUserId"><input id="devUserName" class="text-input" value="Tester One" aria-label="Test user name" data-i18n-aria="testUserName"><button id="devSwitch" class="small-button" type="button" data-i18n="switchTestUser">Test userni almashtirish</button></div>
+        </section>
+      </section>
+
+      <section id="joinView" class="view hidden">
+        <button class="back-button" id="joinBack" data-i18n="homeBack">← Bosh sahifa</button>
+        <div class="join-hero">
+          <div class="join-gift">🎁</div>
+          <div class="eyebrow" data-i18n="youAreInvited">SIZNI TAKLIF QILISHDI</div>
+          <h1 id="inviteTitle">Secret Santa</h1>
+          <p id="inviteMeta" class="muted-text">Guruh ma'lumotlari yuklanmoqda...</p>
+        </div>
+        <section class="panel join-form-panel">
+          <div class="panel-heading"><div class="heading-icon green-icon">✓</div><div><h2 data-i18n="participate">Ishtirok etish</h2><p data-i18n="participateHint">Gift tavsiyalari uchun quyidagilarni kiriting.</p></div></div>
+          <form id="joinForm" class="form-stack">
+            <label class="field-label" for="joinAge"><span data-i18n="yourAge">Yoshingiz</span> <span class="optional" data-i18n="optional">(ixtiyoriy)</span></label>
+            <input id="joinAge" class="text-input" type="number" min="5" max="110" placeholder="Masalan, 19" data-i18n-placeholder="agePlaceholder">
+            <label class="field-label" for="joinInterests"><span data-i18n="interestsQuestion">Nimalarga qiziqasiz?</span> <span class="optional" data-i18n="optional">(ixtiyoriy)</span></label>
+            <input id="joinInterests" class="text-input" maxlength="300" placeholder="Kitob, sport, texnologiya..." data-i18n-placeholder="interestsPlaceholder">
+            <p class="field-hint" data-i18n="privacyHint">Bu ma'lumotlar faqat sovg'a tavsiyasini moslashtirish uchun ishlatiladi.</p>
+            <button class="primary-button" type="submit"><span data-i18n="joinGroupButton">🎄 Guruhga qo'shilish</span> <span class="button-arrow">↗</span></button>
+          </form>
+        </section>
+      </section>
+
+      <section id="eventView" class="view hidden">
+        <div class="event-topline">
+          <button class="back-button" id="eventBack" data-i18n="homeBack">← Bosh sahifa</button>
+          <span class="status-pill" id="phasePill"><i></i> Kutilmoqda</span>
+        </div>
+        <section class="event-banner">
+          <div class="event-banner-content">
+            <div class="eyebrow">SECRET SANTA • <span id="eventCodeLabel">CODE</span></div>
+            <h1 id="eventTitleLabel">Yangi yil guruhi</h1>
+            <p id="eventSubline" data-i18n="eventSubline">Bir-biringizga quvonch ulashing.</p>
+            <div class="event-meta-row"><span>💰 <b id="eventBudget"></b></span><span>🗓 <b id="eventDate"></b></span></div>
+          </div>
+          <div class="banner-tree">🎄</div>
+        </section>
+
+        <div class="event-layout">
+          <div class="event-main-column">
+            <section class="panel schedule-panel" id="schedulePanel">
+              <div class="panel-heading"><div class="heading-icon amber-icon">◷</div><div><h2 id="phaseTitle">Raqamlar ochilishini kuting</h2><p id="phaseDescription">Belgilangan vaqtda maxfiy tanlov boshlanadi.</p></div></div>
+              <div class="countdown-row" id="countdownBox"><div class="count-cell"><strong id="countDays">00</strong><span data-i18n="days">KUN</span></div><b>:</b><div class="count-cell"><strong id="countHours">00</strong><span data-i18n="hours">SOAT</span></div><b>:</b><div class="count-cell"><strong id="countMinutes">00</strong><span data-i18n="minutes">DAQIQA</span></div><b>:</b><div class="count-cell"><strong id="countSeconds">00</strong><span data-i18n="seconds">SONIYA</span></div></div>
+              <div id="numberPicker" class="number-picker hidden"><div class="picker-title"><b data-i18n="pickYourNumber">O'z raqamingizni tanlang</b><span data-i18n="numberPickedOnce">Har bir raqam faqat bir marta tanlanadi</span></div><div id="numberGrid" class="number-grid"></div></div>
+              <div id="myPickBox" class="my-pick-box hidden"></div>
+              <div id="scheduleEdit" class="schedule-edit hidden"><label class="field-label" for="rescheduleAt" data-i18n="leaderScheduleEdit">Leader: ochilish vaqtini o'zgartirish</label><div class="form-row"><input id="rescheduleAt" class="text-input" type="datetime-local"><button id="saveSchedule" class="small-button" type="button" data-i18n="save">Saqlash</button></div></div>
+            </section>
+
+            <section class="panel result-panel hidden" id="resultPanel">
+              <div class="result-confetti">✦ ✧ ✦</div>
+              <div class="eyebrow" data-i18n="yourSecretAssignment">SIZNING MAXFIY TOPSHIRIG'INGIZ</div>
+              <h2 data-i18n="youGiveGift">Siz sovg'a berasiz...</h2>
+              <div class="recipient-card"><div class="recipient-avatar" id="recipientAvatar">🎁</div><div><span class="muted-text" data-i18n="yourRecipient">Sizga tushgan inson</span><strong id="recipientName">—</strong><small id="recipientUsername"></small></div></div>
+              <p class="result-secret" data-i18n="keepSecret">🤫 Bu sirni saqlang. Boshqa ishtirokchilarning natijalari maxfiy.</p>
+            </section>
+
+            <section class="panel ai-panel hidden" id="aiPanel">
+              <div class="ai-heading"><div class="gemini-orb">✧</div><div><h2 data-i18n="geminiAssistant">Gemini sovg'a yordamchisi</h2><p data-i18n="giftIdeasHint">Budjet va qiziqishlarga mos g'oyalar.</p></div><span class="ai-tag">AI</span></div>
+              <label class="field-label" for="giftNotes"><span data-i18n="extraWishes">Qo'shimcha istaklar</span> <span class="optional" data-i18n="optional">(ixtiyoriy)</span></label>
+              <input id="giftNotes" class="text-input" maxlength="300" placeholder="Masalan: foydali, ixcham sovg'a bo'lsin" data-i18n-placeholder="giftNotesPlaceholder">
+              <button id="getIdeas" class="ai-button" type="button" data-i18n="getGiftIdeas">✧ Sovg'a g'oyalarini olish</button>
+              <div id="giftIdeas" class="gift-ideas hidden"></div>
+              <p class="field-hint" data-i18n="ideasDisclaimer">Tavsiyalar yordamchi sifatida beriladi. Yakuniy tanlovni o'zingiz qiling.</p>
+            </section>
+          </div>
+
+          <aside class="event-side-column">
+            <section class="panel invite-panel">
+              <div class="side-heading"><span class="heading-icon red-icon">↗</span><div><h2 data-i18n="inviteFriends">Do'stlarni taklif qiling</h2><p data-i18n="twoPeopleNeeded">Kamida 2 kishi kerak.</p></div></div>
+              <div class="invite-code-box"><span data-i18n="groupCode">GURUH KODI</span><strong id="eventCodeBox">XXXXXXX</strong></div>
+              <button id="copyInvite" class="secondary-button full-button" type="button" data-i18n="copyInvite">🔗 Taklif havolasini nusxalash</button>
+              <button id="shareInvite" class="text-button full-button" type="button" data-i18n="shareInvite">Havolani ulashish ↗</button>
+            </section>
+            <section class="panel participants-panel">
+              <div class="side-heading"><span class="heading-icon green-icon">♙</span><div><h2 data-i18n="participants">Ishtirokchilar</h2><p><b id="participantCount">0</b> <span data-i18n="peopleInGroup">ta odam guruhda</span></p></div></div>
+              <div id="participantList" class="participant-list"></div>
+              <div class="participant-footnote" data-i18n="participantPrivacy">Ismlar ko'rinadi, lekin kim kimga sovg'a berishi faqat o'sha odamga ochiladi.</div>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer"><span data-i18n="footerMagic">🎄 Made for a little more holiday magic.</span><span>Secret Santa · 2026</span></footer>
+  </div>
+  <div id="profileModal" class="modal-overlay hidden" role="presentation" aria-hidden="true">
+    <section class="profile-dialog" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+      <div class="profile-dialog-top">
+        <div class="profile-dialog-avatar">👤</div>
+        <button id="profileClose" class="modal-close" type="button" aria-label="Close" data-i18n-aria="close">×</button>
+      </div>
+      <h2 id="profileTitle" data-i18n="profileTitle">Profil</h2>
+      <div class="profile-identity">
+        <strong id="profileName">—</strong>
+        <span id="profileUsername">@username</span>
+      </div>
+      <div class="profile-group-row"><span data-i18n="currentGroup">Joriy guruh</span><strong id="profileGroup">—</strong></div>
+      <button id="leaveGroupButton" class="danger-button" type="button" data-i18n="leaveGroup">Guruhdan chiqish</button>
+      <div id="leaveConfirm" class="leave-confirm hidden">
+        <p data-i18n="leaveConfirmQuestion">Are you sure? Guruhdan chiqishni tasdiqlaysizmi?</p>
+        <div class="confirm-actions">
+          <button id="cancelLeave" class="secondary-button" type="button" data-i18n="stayInGroup">Yo'q, qolaman</button>
+          <button id="confirmLeave" class="danger-button" type="button" data-i18n="yesLeave">Ha, chiqaman</button>
+        </div>
+      </div>
+      <p class="profile-note" data-i18n="leaveNote">Chiqishdan oldin tasdiqlash so'raladi.</p>
+    </section>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/i18n.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

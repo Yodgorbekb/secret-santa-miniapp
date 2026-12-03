@@ -1,0 +1,145 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.api import get_db
+from app.auth import get_current_user
+from app.database import Base
+from app.main import app
+
+
+@pytest.fixture()
+def client_and_user():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+    current_user = {"id": 501, "first_name": "Leader User", "username": "leader_user"}
+
+    def override_user():
+        return current_user
+
+    def override_db():
+        db = TestingSession()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_current_user] = override_user
+    app.dependency_overrides[get_db] = override_db
+    with TestClient(app) as client:
+        yield client, current_user
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+def make_event(client):
+    response = client.post("/api/events", json={
+        "title": "Test Santa Group",
+        "budget": 100000,
+        "currency": "UZS",
+        "opens_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
+        "age": 20,
+        "interests": "books",
+    })
+    assert response.status_code == 200, response.text
+    return response.json()["code"]
+
+
+def test_profile_payload_and_leader_transfer_when_leaving_before_draw(client_and_user):
+    client, user = client_and_user
+    code = make_event(client)
+
+    own_view = client.get(f"/api/events/{code}")
+    assert own_view.status_code == 200
+    assert own_view.json()["me"] == {"first_name": "Leader User", "username": "leader_user"}
+    assert own_view.json()["participants"][0]["is_leader"] is True
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    joined = client.post(f"/api/invites/{code}/join", json={"age": 22, "interests": "music"})
+    assert joined.status_code == 200
+
+    user.update({"id": 501, "first_name": "Leader User", "username": "leader_user"})
+    left = client.post(f"/api/events/{code}/leave")
+    assert left.status_code == 200
+    assert left.json()["leadership_transferred"] is True
+    assert client.get(f"/api/events/{code}").status_code == 403
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    view = client.get(f"/api/events/{code}")
+    assert view.status_code == 200
+    assert view.json()["is_leader"] is True
+    assert view.json()["participant_count"] == 1
+
+
+def test_leave_is_blocked_mid_pick_and_allowed_after_draw(client_and_user):
+    client, user = client_and_user
+    code = make_event(client)
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    assert client.post(f"/api/invites/{code}/join", json={"age": 22, "interests": "music"}).status_code == 200
+    user.update({"id": 503, "first_name": "Third User", "username": "third_user"})
+    assert client.post(f"/api/invites/{code}/join", json={"age": 24, "interests": "art"}).status_code == 200
+
+    user.update({"id": 501, "first_name": "Leader User", "username": "leader_user"})
+    first_pick = client.post(f"/api/events/{code}/pick", json={"number": 1})
+    assert first_pick.status_code == 200
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    blocked = client.post(f"/api/events/{code}/leave")
+    assert blocked.status_code == 409
+    assert "chiqib bo'lmaydi" in blocked.json()["detail"]
+
+    second_pick = client.post(f"/api/events/{code}/pick", json={"number": 2})
+    assert second_pick.status_code == 200
+    user.update({"id": 503, "first_name": "Third User", "username": "third_user"})
+    third_pick = client.post(f"/api/events/{code}/pick", json={"number": 3})
+    assert third_pick.status_code == 200
+    assert third_pick.json()["draw_completed"] is True
+
+    user.update({"id": 501, "first_name": "Leader User", "username": "leader_user"})
+    left_after_draw = client.post(f"/api/events/{code}/leave")
+    assert left_after_draw.status_code == 200
+    assert left_after_draw.json()["leadership_transferred"] is True
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    remaining_view = client.get(f"/api/events/{code}")
+    assert remaining_view.status_code == 200
+    assert remaining_view.json()["is_leader"] is True
+    assert remaining_view.json()["recipient"] is not None
+
+    deleted = client.post(f"/api/events/{code}/leave")
+    assert deleted.status_code == 200
+    assert deleted.json()["event_deleted"] is False
+
+    user.update({"id": 503, "first_name": "Third User", "username": "third_user"})
+    final_exit = client.post(f"/api/events/{code}/leave")
+    assert final_exit.status_code == 200
+    assert final_exit.json()["event_deleted"] is True
+    assert client.get(f"/api/invites/{code}").status_code == 404
+
+
+def test_left_participant_can_rejoin_before_selection_starts(client_and_user):
+    client, user = client_and_user
+    code = make_event(client)
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    assert client.post(f"/api/invites/{code}/join", json={"age": 22, "interests": "music"}).status_code == 200
+
+    first_leave = client.post(f"/api/events/{code}/leave")
+    assert first_leave.status_code == 200
+
+    rejoin = client.post(f"/api/invites/{code}/join", json={"age": 19, "interests": "coding"})
+    assert rejoin.status_code == 200
+    assert rejoin.json().get("rejoined") is True
+    event = client.get(f"/api/events/{code}")
+    assert event.status_code == 200
+    assert event.json()["participant_count"] == 2

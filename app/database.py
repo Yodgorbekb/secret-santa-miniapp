@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+from app.config import DATABASE_URL
+
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+normalized_database_url = DATABASE_URL
+if normalized_database_url.startswith("postgresql://"):
+    normalized_database_url = normalized_database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+engine = create_engine(normalized_database_url, connect_args=connect_args, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def init_db() -> None:
+    # Import models so SQLAlchemy knows all tables before create_all.
+    from app import models  # noqa: F401
+    Base.metadata.create_all(bind=engine)
+    # Lightweight migration for databases created by earlier MVP versions.
+    columns = {column["name"] for column in inspect(engine).get_columns("participants")}
+    if "is_active" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE participants ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"
+            ))

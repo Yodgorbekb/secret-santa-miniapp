@@ -1,0 +1,424 @@
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.auth import get_current_user
+from app.config import BOT_TOKEN, BOT_USERNAME, DEV_AUTH_ENABLED, GEMINI_API_KEY, WEBAPP_URL
+from app.database import SessionLocal
+from app.models import Participant, SantaEvent
+from app.schemas import CreateEventIn, GiftIdeasIn, JoinEventIn, PickNumberIn, ScheduleUpdateIn
+from app.services import (
+    as_aware,
+    complete_draw_if_ready,
+    event_phase,
+    find_participant,
+    generate_gift_ideas,
+    utc_now,
+)
+
+router = APIRouter(prefix="/api", tags=["Secret Santa"])
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _make_code() -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(7))
+
+
+def _get_event(db: Session, code: str) -> SantaEvent:
+    event = db.scalar(select(SantaEvent).where(SantaEvent.code == code.upper()))
+    if not event:
+        raise HTTPException(status_code=404, detail="Secret Santa guruhi topilmadi.")
+    return event
+
+
+def _invite_url(code: str) -> str:
+    if BOT_USERNAME:
+        return f"https://t.me/{BOT_USERNAME}?start=join_{code}"
+    return f"{WEBAPP_URL}/?join={code}"
+
+
+def _participant_count(db: Session, event_id: int) -> int:
+    return len(db.scalars(select(Participant).where(
+        Participant.event_id == event_id,
+        Participant.is_active.is_(True),
+    )).all())
+
+
+@router.get("/config")
+def get_config():
+    return {
+        "dev_mode": DEV_AUTH_ENABLED,
+        "bot_configured": bool(BOT_USERNAME and BOT_TOKEN),
+        "webapp_url": WEBAPP_URL,
+    }
+
+
+@router.get("/health")
+def health():
+    return {"status": "ok", "service": "secret-santa-miniapp"}
+
+
+@router.post("/events")
+def create_event(
+    payload: CreateEventIn,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    opens_at = payload.opens_at
+    if opens_at.tzinfo is None:
+        opens_at = opens_at.replace(tzinfo=timezone.utc)
+    opens_at = opens_at.astimezone(timezone.utc)
+
+    code = _make_code()
+    while db.scalar(select(SantaEvent.id).where(SantaEvent.code == code)) is not None:
+        code = _make_code()
+
+    event = SantaEvent(
+        code=code,
+        title=payload.title,
+        leader_tg_id=user["id"],
+        budget=payload.budget,
+        currency=payload.currency,
+        opens_at=opens_at,
+    )
+    db.add(event)
+    db.flush()
+    leader = Participant(
+        event_id=event.id,
+        telegram_id=user["id"],
+        first_name=user["first_name"],
+        username=user.get("username"),
+        age=payload.age,
+        interests=payload.interests.strip(),
+    )
+    db.add(leader)
+    db.commit()
+    return {
+        "code": code,
+        "title": event.title,
+        "invite_url": _invite_url(code),
+        "opens_at": as_aware(event.opens_at).isoformat(),
+        "phase": event_phase(event),
+    }
+
+
+@router.get("/invites/{code}")
+def preview_invite(code: str, db: Session = Depends(get_db)):
+    event = _get_event(db, code)
+    count = _participant_count(db, event.id)
+    phase = event_phase(event)
+    participants_started = db.scalar(
+        select(Participant.id).where(
+            Participant.event_id == event.id,
+            Participant.is_active.is_(True),
+            Participant.picked_number.is_not(None),
+        ).limit(1)
+    ) is not None
+    return {
+        "code": event.code,
+        "title": event.title,
+        "budget": event.budget,
+        "currency": event.currency,
+        "opens_at": as_aware(event.opens_at).isoformat(),
+        "participant_count": count,
+        "phase": phase,
+        "joinable": phase != "completed" and not participants_started,
+    }
+
+
+@router.post("/invites/{code}/join")
+def join_event(
+    code: str,
+    payload: JoinEventIn,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_event(db, code)
+    if event_phase(event) == "completed":
+        raise HTTPException(status_code=409, detail="Bu Secret Santa allaqachon yakunlangan.")
+    started = db.scalar(
+        select(Participant.id).where(
+            Participant.event_id == event.id,
+            Participant.is_active.is_(True),
+            Participant.picked_number.is_not(None),
+        ).limit(1)
+    )
+    if started:
+        raise HTTPException(status_code=409, detail="Raqam tanlash boshlangan. Endi yangi ishtirokchi qo'shib bo'lmaydi.")
+
+    existing = db.scalar(select(Participant).where(
+        Participant.event_id == event.id,
+        Participant.telegram_id == user["id"],
+    ))
+    if existing and existing.is_active:
+        existing.age = payload.age
+        existing.interests = payload.interests.strip()
+        existing.first_name = user["first_name"]
+        existing.username = user.get("username")
+        db.commit()
+        return {"joined": True, "already_joined": True, "code": event.code}
+    if existing and not existing.is_active:
+        existing.is_active = True
+        existing.age = payload.age
+        existing.interests = payload.interests.strip()
+        existing.first_name = user["first_name"]
+        existing.username = user.get("username")
+        db.commit()
+        return {"joined": True, "already_joined": False, "rejoined": True, "code": event.code}
+
+    person = Participant(
+        event_id=event.id,
+        telegram_id=user["id"],
+        first_name=user["first_name"],
+        username=user.get("username"),
+        age=payload.age,
+        interests=payload.interests.strip(),
+    )
+    db.add(person)
+    db.commit()
+    return {"joined": True, "already_joined": False, "code": event.code}
+
+
+@router.get("/events/{code}")
+def get_event(
+    code: str,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_event(db, code)
+    me = find_participant(db, event.id, user["id"])
+    if not me:
+        raise HTTPException(status_code=403, detail="Bu guruh a'zosi emassiz. Avval taklif orqali qo'shiling.")
+
+    participants = db.scalars(
+        select(Participant).where(
+            Participant.event_id == event.id,
+            Participant.is_active.is_(True),
+        ).order_by(Participant.joined_at, Participant.id)
+    ).all()
+    count = len(participants)
+    phase = event_phase(event)
+    remaining = sorted(
+        set(range(1, count + 1)) - {p.picked_number for p in participants if p.picked_number is not None}
+    )
+
+    recipient = None
+    if event.drawn_at and me.recipient_id:
+        target = db.get(Participant, me.recipient_id)
+        if target:
+            recipient = {
+                "first_name": target.first_name,
+                "username": target.username,
+                "age": target.age,
+                "interests": target.interests,
+            }
+
+    return {
+        "code": event.code,
+        "title": event.title,
+        "budget": event.budget,
+        "currency": event.currency,
+        "opens_at": as_aware(event.opens_at).isoformat(),
+        "phase": phase,
+        "is_leader": event.leader_tg_id == user["id"],
+        "me": {
+            "first_name": me.first_name,
+            "username": me.username,
+        },
+        "participant_count": count,
+        "participants": [
+            {
+                "first_name": p.first_name,
+                "username": p.username,
+                "has_picked": p.picked_number is not None,
+                "is_leader": p.telegram_id == event.leader_tg_id,
+            }
+            for p in participants
+        ],
+        "my_number": me.picked_number,
+        "remaining_numbers": remaining,
+        "all_picked": all(p.picked_number is not None for p in participants) and count >= 2,
+        "recipient": recipient,
+        "invite_url": _invite_url(event.code),
+    }
+
+
+@router.post("/events/{code}/leave")
+def leave_event(
+    code: str,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_event(db, code)
+    me = find_participant(db, event.id, user["id"])
+    if not me:
+        raise HTTPException(status_code=404, detail="Siz bu guruh a'zosi emassiz.")
+
+    if event.drawn_at is None:
+        someone_picked = db.scalar(select(Participant.id).where(
+            Participant.event_id == event.id,
+            Participant.is_active.is_(True),
+            Participant.picked_number.is_not(None),
+        ).limit(1)) is not None
+        if someone_picked:
+            raise HTTPException(
+                status_code=409,
+                detail="Raqam tanlash boshlangan. Maxfiy taqsimot buzilmasligi uchun hozir guruhdan chiqib bo'lmaydi.",
+            )
+
+    was_leader = event.leader_tg_id == user["id"]
+    me.is_active = False
+    db.flush()
+    remaining = db.scalars(select(Participant).where(
+        Participant.event_id == event.id,
+        Participant.is_active.is_(True),
+    ).order_by(Participant.joined_at, Participant.id)).all()
+
+    if not remaining:
+        # Clear cross-participant references before deleting the now-empty event.
+        db.execute(update(Participant).where(Participant.event_id == event.id).values(recipient_id=None))
+        db.execute(delete(Participant).where(Participant.event_id == event.id))
+        db.delete(event)
+        db.commit()
+        return {"left": True, "event_deleted": True, "leadership_transferred": False}
+
+    leadership_transferred = False
+    if was_leader:
+        event.leader_tg_id = remaining[0].telegram_id
+        leadership_transferred = True
+
+    db.commit()
+    return {
+        "left": True,
+        "event_deleted": False,
+        "leadership_transferred": leadership_transferred,
+    }
+
+
+@router.patch("/events/{code}/schedule")
+def update_schedule(
+    code: str,
+    payload: ScheduleUpdateIn,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_event(db, code)
+    if event.leader_tg_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Faqat leader jadvalni o'zgartira oladi.")
+    started = db.scalar(
+        select(Participant.id).where(
+            Participant.event_id == event.id,
+            Participant.is_active.is_(True),
+            Participant.picked_number.is_not(None),
+        ).limit(1)
+    )
+    if started or event.drawn_at:
+        raise HTTPException(status_code=409, detail="Raqam tanlash boshlanganidan keyin jadvalni o'zgartirib bo'lmaydi.")
+    opens_at = payload.opens_at
+    if opens_at.tzinfo is None:
+        opens_at = opens_at.replace(tzinfo=timezone.utc)
+    event.opens_at = opens_at.astimezone(timezone.utc)
+    db.commit()
+    return {"opens_at": as_aware(event.opens_at).isoformat(), "phase": event_phase(event)}
+
+
+@router.post("/events/{code}/pick")
+async def pick_number(
+    code: str,
+    payload: PickNumberIn,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_event(db, code)
+    if event_phase(event) != "picking":
+        raise HTTPException(status_code=409, detail="Raqam tanlash hali ochilmagan yoki allaqachon yakunlangan.")
+
+    participants = db.scalars(select(Participant).where(
+        Participant.event_id == event.id,
+        Participant.is_active.is_(True),
+    )).all()
+    if len(participants) < 2:
+        raise HTTPException(status_code=409, detail="Raqam tanlash uchun kamida 2 ishtirokchi kerak.")
+    me = find_participant(db, event.id, user["id"])
+    if not me:
+        raise HTTPException(status_code=403, detail="Bu guruh a'zosi emassiz.")
+    if me.picked_number is not None:
+        raise HTTPException(status_code=409, detail="Siz raqamni tanlab bo'lgansiz.")
+    if payload.number > len(participants):
+        raise HTTPException(status_code=400, detail="Bu raqam mavjud emas.")
+    if any(p.picked_number == payload.number for p in participants):
+        raise HTTPException(status_code=409, detail="Bu raqamni boshqa ishtirokchi tanlab bo'lgan.")
+
+    me.picked_number = payload.number
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Raqam ayni vaqtda boshqa ishtirokchi tomonidan tanlandi. Yangilang.")
+
+    participants = db.scalars(select(Participant).where(
+        Participant.event_id == event.id,
+        Participant.is_active.is_(True),
+    )).all()
+    completed_now = complete_draw_if_ready(db, event, participants)
+
+    if completed_now:
+        # Notify participants, but never include anyone's assigned recipient in the message.
+        bot = getattr(request.app.state, "bot", None)
+        if bot:
+            for person in participants:
+                try:
+                    await bot.send_message(
+                        person.telegram_id,
+                        "🎁 Secret Santa taqsimoti tayyor! Mini App'ni ochib, o'zingizga tushgan odamni ko'ring.",
+                    )
+                except Exception:
+                    pass
+
+    return {
+        "picked": True,
+        "number": me.picked_number,
+        "draw_completed": event.drawn_at is not None,
+        "message": "Barcha ishtirokchilar tanladi! Natijangizni ochishingiz mumkin." if event.drawn_at else "Raqam saqlandi. Boshqalar ham tanlashini kuting.",
+    }
+
+
+@router.post("/events/{code}/gift-ideas")
+async def gift_ideas(
+    code: str,
+    payload: GiftIdeasIn,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    event = _get_event(db, code)
+    me = find_participant(db, event.id, user["id"])
+    if not me:
+        raise HTTPException(status_code=403, detail="Bu guruh a'zosi emassiz.")
+    if not event.drawn_at or not me.recipient_id:
+        raise HTTPException(status_code=409, detail="Sovg'a g'oyalari taqsimot tugagach ochiladi.")
+    recipient = db.get(Participant, me.recipient_id)
+    if not recipient:
+        raise HTTPException(status_code=404, detail="Sovg'a oluvchi topilmadi.")
+    ideas = await generate_gift_ideas(
+        age=recipient.age,
+        budget=event.budget,
+        currency=event.currency,
+        interests=recipient.interests,
+        extra_notes=payload.extra_notes.strip(),
+    )
+    return {"ideas": ideas, "ai_enabled": bool(GEMINI_API_KEY)}

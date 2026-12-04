@@ -1,39 +1,44 @@
 # 🎅 Secret Santa — Telegram Bot + Mini App
 
-FastAPI + Aiogram asosidagi Secret Santa MVP. Telegram Mini App ichida guruh yaratish, taklif orqali qo‘shilish, maxfiy raqam tanlash, sovg‘a oluvchini ko‘rish va Gemini yordamida sovg‘a g‘oyalarini olish mumkin.
+FastAPI + Aiogram asosidagi Telegram Secret Santa Mini App. Guruhlar va a'zolik serverdagi database'da saqlanadi; Mini App qayta ochilganda faol guruh(lar) qayta tiklanadi.
 
-## Yangilangan funksiyalar
+## Asosiy ishlash tartibi
 
-- Guruh ichidagi 👤 profil tugmasi foydalanuvchining Telegram `first_name` va `@username` ma’lumotini ko‘rsatadi.
-- **Guruhdan chiqish** avval tasdiqlash oynasini ko‘rsatadi. “Qolaman” tugmasi bosilsa a’zolik o‘zgarmaydi; “Chiqaman” bosilsa server chiqishni amalga oshiradi.
-- Leader chiqsa, leaderlik qolgan faol ishtirokchilardan birinchisiga beriladi. Oxirgi a’zo chiqsa, bo‘sh guruh o‘chiriladi.
-- Raqam tanlash jarayoni boshlanganidan so‘ng chiqish bloklanadi; bu taqsimot matematik jihatdan buzilmasligi uchun. Yakunlangan o‘yindan chiqish mumkin, avvalgi maxfiy natijalar qolgan a’zolarda saqlanadi.
-- Tanlov boshlanmasdan chiqqan foydalanuvchi yana taklif orqali qayta qo‘shilishi mumkin.
-- Interfeys uch tilda: **o‘zbek (UZ), ingliz (EN), rus (RU)**. Tanlangan til brauzerda saqlanadi.
-- Bepul hostingning `PORT` o‘zgaruvchisi qo‘llab-quvvatlanadi; Telegram bot uchun `polling` va `webhook` rejimlari bor.
+1. Leader Mini App'da guruh yaratadi va avtomatik ravishda guruh a'zosi bo'ladi.
+2. Taklif havolasini do'stlariga yuboradi. Ular botdagi **Guruhga qo'shilish** tugmasi orqali Mini App'ga kirib, a'zo bo'ladi.
+3. Mini App yopilib qayta ochilsa, `/api/my/events` orqali faol a'zoliklar olinadi. Bitta faol guruh bo'lsa, avtomatik ochiladi; bir nechta bo'lsa, ro'yxatdan tanlanadi.
+4. Kamida 2 kishi qo'shilgach, faqat leader **🎲 Raqam tanlashni boshlash** tugmasini bosadi. Vaqt/countdown yo'q.
+5. Shundan keyin har bir ishtirokchi bitta bo'sh raqamni tanlaydi. Hamma tanlagach, server hech kim o'ziga tushmaydigan maxfiy taqsimotni yaratadi.
+6. Har bir ishtirokchi faqat o'ziga tushgan odamni ko'radi. Gemini sovg'a fikrlarini taklif qiladi; API kaliti bo'lmasa zaxira tavsiyalar ishlaydi.
+
+## Muhim saqlash qoidasi
+
+- A'zolik `Participant.is_active` orqali server database'da saqlanadi. Mini App'ni yopish yoki **Bosh sahifa** tugmasini bosish guruhdan chiqarmaydi.
+- Guruhdan chiqish faqat profil ichidagi tasdiqlangan **Guruhdan chiqish** amalidan keyin bajariladi.
+- Railway'da SQLite ishlatish uchun **persistent Volume** mount qilish shart. Ushbu loyiha uchun mount path: `/app/data`.
+- `DATABASE_URL=sqlite:///./data/secretsanta.db` qiymati Dockerfile'dagi `/app` ishchi papkasiga nisbatan ishlaydi. Volume bo'lmasa Railway redeploy/restart vaqtida SQLite fayli yo'qolishi mumkin.
 
 ## Texnologiyalar
 
 - Python 3.12+
 - FastAPI + Uvicorn
-- Aiogram 3
-- SQLAlchemy 2 + SQLite (lokal) / PostgreSQL (hosting)
-- Vanilla HTML, CSS, JavaScript
+- Aiogram 3 (webhook/polling)
+- SQLAlchemy 2 + SQLite
+- HTML, CSS, Vanilla JavaScript
 - Google Gen AI SDK (`google-genai`)
 
-## 1. Lokal o‘rnatish
-
-Linux (Zorin OS / Ubuntu) terminalida:
+## 1. Lokal o'rnatish
 
 ```bash
-unzip secret_santa_miniapp_updated.zip
+unzip secret-santa-miniapp-v2-push-ready.zip
 cd secret_santa_miniapp
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env
 ```
 
-`.env` faylida lokal test uchun `DEV_AUTH_ENABLED=true` va `BOT_MODE=polling` qoldirish mumkin. BotFather va Gemini tokenlarini faqat o‘zingizning `.env` faylingizga kiriting:
+`.env` ni lokal test uchun sozlang:
 
 ```env
 BOT_TOKEN=
@@ -58,89 +63,92 @@ python run.py
 - Swagger: `http://127.0.0.1:8000/docs`
 - Health check: `http://127.0.0.1:8000/api/health`
 
-Local test mode orqali test ID'ni almashtirib bir nechta foydalanuvchi sifatida sinash mumkin. Bu rejimni public hostingga chiqishdan oldin **`DEV_AUTH_ENABLED=false`** qilib o‘zgartiring.
+Public deploy'da `DEV_AUTH_ENABLED=false` bo'lishi shart. `.env` faylini GitHub'ga push qilmang; `.gitignore` uni chiqarib tashlaydi.
 
-## 2. Telegram botni ulash
+## 2. Railway deploy
 
-1. Telegram'da BotFather orqali bot yarating.
-2. `BOT_TOKEN` va `BOT_USERNAME` qiymatlarini `.env` ichiga kiriting (`BOT_USERNAME` oldida `@` bo‘lmasin).
-3. Hostingdagi yoki tunneldagi public HTTPS manzilni `WEBAPP_URL` ga yozing.
-4. Lokal ishga tushirishda `BOT_MODE=polling` bo‘lishi mumkin.
-5. Botga `/start` yuboring. Bot Mini App tugmasini ko‘rsatadi.
+### GitHub bilan bog'lash
 
-Telegram `initData` imzosi har bir himoyalangan API so‘rovida backend tomonidan tekshiriladi. `initDataUnsafe` autentifikatsiya uchun ishlatilmaydi.
+1. GitHub repository'da `main` branch'ga push qiling.
+2. Railway project ichida ushbu repository bilan ulangan service'ni tanlang.
+3. Service → Settings → Source/Deploy bo'limida GitHub repository va `main` branch tanlanganini tekshiring.
+4. Auto Deploy yoqilgan bo'lsa, har bir yangi `git push` avtomatik yangi deployment boshlaydi. Aks holda Deployments ichidan Redeploy qiling.
 
-## 3. Testlar
+### Persistent Volume
 
-```bash
-pip install -r requirements-dev.txt
-pytest -q
-```
+1. Railway project canvas'ida service'ni tanlang.
+2. Add Volume / New Volume yarating.
+3. Volume'ni shu service'ga ulang va **Mount Path** ni `/app/data` qiling.
+4. Volume birinchi marta qo'shilganda eski ephemeral SQLite fayl mount ostida ko'rinmay qolishi mumkin. Agar avvaldan real foydalanuvchi ma'lumotlari bo'lsa, volume ulashdan oldin database backup qiling yoki volume'ga ko'chiring.
 
-Testlar quyidagilarni tekshiradi: Telegram `initData` autentifikatsiyasi, maxfiy taqsimot (hech kim o‘ziga tushmasligi va har bir oluvchi bir martadan ishlatilishi), profil ma’lumotlari, chiqish va leaderlik o‘tishi, taqsimot paytida chiqishni bloklash hamda qayta qo‘shilish.
+### Environment Variables
 
-Frontend sintaksisini alohida tekshirish:
-
-```bash
-node --check frontend/app.js
-node --check frontend/i18n.js
-```
-
-## 4. Gemini API
-
-`.env` ichidagi `GEMINI_API_KEY` ga Google AI Studio'dan olingan kalitni kiriting. Kalit bo‘lmasa yoki Gemini vaqtincha javob bermasa, sovg‘a yordamchisi zaxira tavsiyalarni ko‘rsatadi. Sovg‘a tavsiyasi faqat umumiy yordam; yakuniy xarid qarorini foydalanuvchi o‘zi qiladi.
-
-## 5. Bepul hosting tavsiyasi
-
-**MVP uchun tavsiya: Render Free (FastAPI) + Neon Free (PostgreSQL).** Render web ilovani HTTPS bilan host qiladi, Neon esa SQLite o‘rniga doimiy PostgreSQL beradi. Ikkalasi ham bepul tarifda cheklovlarga ega; bu kichik demo va sinov uchun, 24/7 kafolatlangan production emas.
-
-| Xizmat | Bepul tarifning muhim chegarasi | Qanday ishlatish |
-|---|---|---|
-| [Render](https://render.com/) | Free web service 15 daqiqa inbound trafik bo‘lmasa uxlaydi; keyingi so‘rovda taxminan 1 daqiqada uyg‘onishi mumkin. Fayl tizimi vaqtinchalik. Free Render PostgreSQL bazasi 30 kundan so‘ng tugaydi. Rasmiy birinchi deploy qo‘llanmasi free resurslarni ishlatish uchun to‘lov shart emasligini aytadi. | FastAPI web service; SQLite ishlatmang. |
-| [Neon](https://neon.com/) | Free PostgreSQL: har bir loyiha uchun 1 GB saqlash va oyiga 100 CU-soat compute (2026-yil oktabr yangilanishi). Compute bo‘sh turganda scale-to-zero bo‘ladi. | Render ilovasiga `DATABASE_URL` sifatida ulang. |
-| [Supabase](https://supabase.com/) | Free PostgreSQL: loyiha uchun 500 MB; yetarli DB faolligi bo‘lmasa taxminan 7 kundan keyin pauza qilinishi mumkin. | Neon o‘rniga muqobil PostgreSQL. |
-| [Koyeb](https://www.koyeb.com/) | Free web instance: 512 MB RAM, 0.1 vCPU, 2 GB SSD; 1 soat trafik bo‘lmasa scale-to-zero. Kredit karta tekshiruvi uchun $29 vaqtinchalik pre-authorization qo‘yadi; bankka qarab 7–21 kun ichida yo‘qolishi mumkin. | Kredit karta kiritishni istamasangiz, tanlamang. |
-
-Rasmiy ma’lumotlar: [Render Free](https://render.com/docs/free), [Render first deploy](https://render.com/docs/your-first-deploy), [Neon 2026 Free plan update](https://neon.com/blog/neon-free-plan-1-gb-per-project), [Supabase pausing](https://supabase.com/docs/guides/platform/free-project-pausing), [Koyeb card verification](https://www.koyeb.com/docs/faqs/pricing). Tariflar va cheklovlar o‘zgarishi mumkin; deploy qilishdan avval provider sahifasini yana tekshiring.
-
-### Render + Neon deploy
-
-1. Loyihani GitHub repository'ga joylang. `.env` faylini commit qilmang — `.gitignore` uni chetlab o‘tadi.
-2. Neon'da Free project oching. Dashboard'dan PostgreSQL connection string oling.
-3. Render'da **New → Web Service** orqali repository'ni ulang.
-4. Build command: `pip install -r requirements.txt`
-5. Start command: `python run.py`
-6. Render Environment bo‘limida quyidagilarni kiriting:
+Railway → Service → Variables:
 
 ```env
 BOT_TOKEN=BotFather_token
-BOT_USERNAME=bot_username
+BOT_USERNAME=bot_username_without_at
 BOT_MODE=webhook
-BOT_WEBHOOK_SECRET=uzun_va_taxmin_qilish_qiyin_secret_123
-WEBAPP_URL=https://your-service.onrender.com
-GEMINI_API_KEY=your_gemini_key
+BOT_WEBHOOK_SECRET=random_urlsafe_secret
+WEBAPP_URL=https://your-service-domain.up.railway.app
+GEMINI_API_KEY=optional_gemini_key
 GEMINI_MODEL=gemini-3.8-flash
-DATABASE_URL=postgresql://...neon_connection_string...
+DATABASE_URL=sqlite:///./data/secretsanta.db
 DEV_AUTH_ENABLED=false
 INIT_DATA_MAX_AGE_SECONDS=86400
 ```
 
-`BOT_WEBHOOK_SECRET` faqat lotin harflari, raqam, `_` va `-` belgilaridan iborat bo‘lishi kerak. `DATABASE_URL` oddiy `postgresql://` ko‘rinishida bo‘lsa, loyiha uni psycopg 3 driveriga avtomatik moslaydi. `PORT` Render tomonidan beriladi va `run.py` uni o‘zi o‘qiydi.
+- `WEBAPP_URL` — Railway bergan public HTTPS domain. Oxirida `/` bo'lmasin.
+- `BOT_WEBHOOK_SECRET` — tasodifiy, 1–256 ta `A-Z a-z 0-9 _ -` belgidan iborat qiymat.
+- `GEMINI_API_KEY` ixtiyoriy.
+- `PORT` ni qo'lda bermang; Railway beradi va `run.py` o'zi o'qiydi.
+- `DATABASE_URL` ni Railway Volume mount qilinganida aynan shu SQLite yo'lida qoldiring.
 
-7. Deploy tugagach `https://your-service.onrender.com/api/health` ni oching. `{"status":"ok"...}` chiqsa API javob beryapti.
-8. Telegram'da botga `/start` yuborib, Mini App ochilishini tekshiring.
+### Deploy tekshiruvi
 
-### Nima uchun webhook rejimi?
+Deploy logda `Telegram bot webhook rejimida ishga tushdi.` yozuvi ko'rinishi kerak.
 
-Render va Koyeb bepul servislarini uxlatishi mumkin. Long polling bot doimiy ishlayotgan jarayonni kutadi; shu sababli free scale-to-zero hostingda polling tavsiya etilmaydi. `BOT_MODE=webhook` bo‘lsa, Telegram `/telegram/webhook` HTTPS endpoint'iga yangilanish yuboradi. Endpoint `X-Telegram-Bot-Api-Secret-Token` sarlavhasini tekshiradi. Telegram'da webhook va long polling bir vaqtda ishlamaydi; lokalda `polling`, hostingda `webhook` tanlang. Rasmiy qoida: [Telegram Bots FAQ](https://core.telegram.org/bots/faq).
+`https://YOUR-DOMAIN/api/health` quyidagiga o'xshash javob beradi:
 
-Render uxlab qolganda kelgan webhook birinchi urinishda uyg‘onish kutishiga duch kelishi mumkin; 24/7 tezkor javobga kafolat yo‘q. Neon compute ham bo‘sh turganda scale-to-zero qilinadi. Free DB tariflarida backup/restore cheklovlari bo‘lishi mumkin, shuning uchun muhim foydalanuvchi ma’lumotlari uchun muntazam export va backup rejasini tuzing.
+```json
+{"status":"ok","service":"secret-santa-miniapp"}
+```
 
-## 6. Xavfsizlik va muhim cheklovlar
+Botga `/start` yuboring va **Mini App'ni ochish** tugmasini bosing.
 
-- Haqiqiy tokenlarni chatga yubormang, GitHub'ga commit qilmang. Faqat hosting environment variables yoki lokal `.env` dan foydalaning.
-- Public hostingda `DEV_AUTH_ENABLED=false` bo‘lishi shart.
-- Telegram bot Telegram supergroup ichidagi a’zolar ro‘yxatini avtomatik o‘qimaydi. Secret Santa guruhi ilova ichidagi event; leader taklif havolasini o‘z Telegram guruhida ulashadi.
-- Birinchi raqam tanlanganidan keyin yangi a’zo qo‘shilmaydi. Shu bosqichda chiqish ham bloklanadi, chunki taqsimotni o‘zgartirish kerak bo‘lib qoladi.
-- Bir nechta Uvicorn worker yoqmang: MVP bitta FastAPI jarayonida Aiogram dispatcher'ni ham ishlatadi.
-- Free hostingda SQLite ishlatmang: fayl tizimi vaqtinchalik bo‘lishi mumkin. PostgreSQL URL kiriting.
+## 3. GitHub'ga yangilanish push qilish
+
+Repository ildizida:
+
+```bash
+git status
+git add .
+git commit -m "Fix group restore and manual draw start"
+git push origin main
+```
+
+Railway service shu repository/branch'ga ulangan va Auto Deploy yoqilgan bo'lsa, push yangi build/deploy boshlaydi. Deploy tugagach Mini App'ni Telegram'da qayta oching. Cache sabab eski frontend ko'rinsa, Telegram Mini App'ni to'liq yoping va qayta oching; static assetlar `?v=4` cache-buster bilan chiqariladi.
+
+## 4. Testlar
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+node --check frontend/app.js
+node --check frontend/i18n.js
+```
+
+Testlar: Telegram initData autentifikatsiyasi, guruhga qo'shilish, faol guruhlarni tiklash, leaderning start huquqi, kamida 2 ishtirokchi talabi, tanlovdan keyin join/leave cheklovlari, maxfiy derangement va webhook secret tekshiruvi.
+
+## 5. Database migration
+
+Ilk ishga tushishda `init_db()` oldingi MVP database'lariga `started_at` ustunini xavfsiz qo'shadi. Oldingi eventda kamida bitta raqam tanlangan bo'lsa, migration uni boshlangan deb belgilaydi; hech kim tanlamagan eski eventlar leaderning yangi **Boshlash** tugmasini kutadi. Mavjud `santa_events` va `participants` ma'lumotlari o'chirilmaydi.
+
+## 6. Xavfsizlik
+
+- Haqiqiy tokenlarni `.env` yoki Railway Variables'da saqlang; GitHub repository'ga yubormang.
+- Public deploy'da `DEV_AUTH_ENABLED=false` bo'lishi shart.
+- Telegram `initData` imzosi backend'da tekshiriladi.
+- Telegram bot guruhdagi member list'ni o'qimaydi. Secret Santa guruhlari Mini App ichidagi alohida guruhlar; leader taklif havolasini Telegram guruh chatida ulashadi.
+- Raqam tanlash boshlanganidan keyin ishtirokchi qo'shish/chiqish bloklanadi, chunki participant soni va taqsimot o'zgarmasligi kerak.
+- Bir worker ishlating; Aiogram dispatcher va FastAPI bitta jarayonda.

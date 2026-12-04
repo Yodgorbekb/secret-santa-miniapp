@@ -47,11 +47,13 @@ def make_event(client):
         "title": "Test Santa Group",
         "budget": 100000,
         "currency": "UZS",
-        "opens_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
+        # Legacy clients may still send opens_at; it must not bypass the leader's Start button.
+        "opens_at": (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(),
         "age": 20,
         "interests": "books",
     })
     assert response.status_code == 200, response.text
+    assert response.json()["phase"] == "upcoming"
     return response.json()["code"]
 
 
@@ -73,6 +75,7 @@ def test_profile_payload_and_leader_transfer_when_leaving_before_draw(client_and
     assert left.status_code == 200
     assert left.json()["leadership_transferred"] is True
     assert client.get(f"/api/events/{code}").status_code == 403
+    assert client.get("/api/my/events").json()["events"] == []
 
     user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
     view = client.get(f"/api/events/{code}")
@@ -91,6 +94,9 @@ def test_leave_is_blocked_mid_pick_and_allowed_after_draw(client_and_user):
     assert client.post(f"/api/invites/{code}/join", json={"age": 24, "interests": "art"}).status_code == 200
 
     user.update({"id": 501, "first_name": "Leader User", "username": "leader_user"})
+    started = client.post(f"/api/events/{code}/start")
+    assert started.status_code == 200, started.text
+    assert started.json()["phase"] == "picking"
     first_pick = client.post(f"/api/events/{code}/pick", json={"number": 1})
     assert first_pick.status_code == 200
 
@@ -143,3 +149,57 @@ def test_left_participant_can_rejoin_before_selection_starts(client_and_user):
     event = client.get(f"/api/events/{code}")
     assert event.status_code == 200
     assert event.json()["participant_count"] == 2
+
+
+
+def test_active_groups_are_restored_and_only_leader_can_start(client_and_user):
+    client, user = client_and_user
+    code = make_event(client)
+
+    # This endpoint is called every time Mini App is opened again.
+    mine = client.get("/api/my/events")
+    assert mine.status_code == 200
+    assert len(mine.json()["events"]) == 1
+    assert mine.json()["events"][0]["code"] == code
+    assert mine.json()["events"][0]["is_leader"] is True
+    assert mine.json()["events"][0]["phase"] == "upcoming"
+
+    # The leader cannot start until there are at least two active participants.
+    not_enough = client.post(f"/api/events/{code}/start")
+    assert not_enough.status_code == 409
+
+    # A second participant joins, but cannot start the selection.
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    joined = client.post(f"/api/invites/{code}/join", json={"age": 22, "interests": "music"})
+    assert joined.status_code == 200
+    denied = client.post(f"/api/events/{code}/start")
+    assert denied.status_code == 403
+
+    # Only leader starts; after that, the event is restored in the started phase.
+    user.update({"id": 501, "first_name": "Leader User", "username": "leader_user"})
+    started = client.post(f"/api/events/{code}/start")
+    assert started.status_code == 200
+    assert started.json()["started"] is True
+    assert client.get(f"/api/events/{code}").json()["phase"] == "picking"
+    mine_after = client.get("/api/my/events").json()["events"]
+    assert mine_after[0]["phase"] == "picking"
+
+
+def test_new_participants_cannot_join_after_leader_starts(client_and_user):
+    client, user = client_and_user
+    code = make_event(client)
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    assert client.post(f"/api/invites/{code}/join", json={"age": 22, "interests": "music"}).status_code == 200
+
+    user.update({"id": 501, "first_name": "Leader User", "username": "leader_user"})
+    assert client.post(f"/api/events/{code}/start").status_code == 200
+
+    user.update({"id": 503, "first_name": "Third User", "username": "third_user"})
+    refused = client.post(f"/api/invites/{code}/join", json={"age": 21, "interests": "art"})
+    assert refused.status_code == 409
+
+    # Once explicitly started, a member cannot leave and change the participant set.
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    left = client.post(f"/api/events/{code}/leave")
+    assert left.status_code == 409

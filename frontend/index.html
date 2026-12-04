@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101b2b">
   <meta name="description" content="Yangi yil uchun maxfiy Secret Santa sovg'a almashuvi.">
   <title>Secret Santa 🎅</title>
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=4">
   <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 </head>
 <body>
@@ -49,6 +49,14 @@
           </div>
         </div>
 
+        <section id="myGroupsPanel" class="panel my-groups-panel hidden">
+          <div class="panel-heading">
+            <div class="heading-icon green-icon">♧</div>
+            <div><h2 data-i18n="myGroupsTitle">Mening guruhlarim</h2><p data-i18n="myGroupsHint">Oldin qo'shilgan guruhlaringiz shu yerda saqlanadi.</p></div>
+          </div>
+          <div id="myGroupsList" class="my-groups-list"></div>
+        </section>
+
         <div class="home-grid">
           <section class="panel create-panel">
             <div class="panel-heading">
@@ -68,9 +76,6 @@
                   <select id="currency" class="text-input"><option value="UZS">UZS</option><option value="USD">USD</option><option value="EUR">EUR</option></select>
                 </div>
               </div>
-              <label class="field-label" for="opensAt" data-i18n="drawOpenAt">Raqam tanlash ochiladigan vaqt</label>
-              <input id="opensAt" class="text-input" type="datetime-local" required>
-              <p class="field-hint" data-i18n="scheduleHint">Belgilangan vaqt kelmaguncha raqamlar yopiq turadi. Keyin leader ham, ishtirokchilar ham tanlashi mumkin.</p>
               <div class="form-row">
                 <div class="field-grow">
                   <label class="field-label" for="leaderAge"><span data-i18n="yourAge">Yoshingiz</span> <span class="optional" data-i18n="optional">(ixtiyoriy)</span></label>
@@ -141,7 +146,7 @@
             <div class="eyebrow">SECRET SANTA • <span id="eventCodeLabel">CODE</span></div>
             <h1 id="eventTitleLabel">Yangi yil guruhi</h1>
             <p id="eventSubline" data-i18n="eventSubline">Bir-biringizga quvonch ulashing.</p>
-            <div class="event-meta-row"><span>💰 <b id="eventBudget"></b></span><span>🗓 <b id="eventDate"></b></span></div>
+            <div class="event-meta-row"><span>💰 <b id="eventBudget"></b></span></div>
           </div>
           <div class="banner-tree">🎄</div>
         </section>
@@ -150,10 +155,12 @@
           <div class="event-main-column">
             <section class="panel schedule-panel" id="schedulePanel">
               <div class="panel-heading"><div class="heading-icon amber-icon">◷</div><div><h2 id="phaseTitle">Raqamlar ochilishini kuting</h2><p id="phaseDescription">Belgilangan vaqtda maxfiy tanlov boshlanadi.</p></div></div>
-              <div class="countdown-row" id="countdownBox"><div class="count-cell"><strong id="countDays">00</strong><span data-i18n="days">KUN</span></div><b>:</b><div class="count-cell"><strong id="countHours">00</strong><span data-i18n="hours">SOAT</span></div><b>:</b><div class="count-cell"><strong id="countMinutes">00</strong><span data-i18n="minutes">DAQIQA</span></div><b>:</b><div class="count-cell"><strong id="countSeconds">00</strong><span data-i18n="seconds">SONIYA</span></div></div>
+              <div id="startControls" class="start-controls hidden">
+                <p id="startHint" class="field-hint"></p>
+                <button id="startDrawButton" class="primary-button start-draw-button hidden" type="button" data-i18n="startNumberSelection">🎲 Raqam tanlashni boshlash</button>
+              </div>
               <div id="numberPicker" class="number-picker hidden"><div class="picker-title"><b data-i18n="pickYourNumber">O'z raqamingizni tanlang</b><span data-i18n="numberPickedOnce">Har bir raqam faqat bir marta tanlanadi</span></div><div id="numberGrid" class="number-grid"></div></div>
               <div id="myPickBox" class="my-pick-box hidden"></div>
-              <div id="scheduleEdit" class="schedule-edit hidden"><label class="field-label" for="rescheduleAt" data-i18n="leaderScheduleEdit">Leader: ochilish vaqtini o'zgartirish</label><div class="form-row"><input id="rescheduleAt" class="text-input" type="datetime-local"><button id="saveSchedule" class="small-button" type="button" data-i18n="save">Saqlash</button></div></div>
             </section>
 
             <section class="panel result-panel hidden" id="resultPanel">
@@ -217,7 +224,7 @@
     </section>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/i18n.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/i18n.js?v=4"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

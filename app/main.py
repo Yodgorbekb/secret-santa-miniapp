@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Secret Santa Mini App",
     description="Telegram Secret Santa bot and Mini App backend",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 app.include_router(api_router)

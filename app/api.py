@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -12,7 +10,7 @@ from app.auth import get_current_user
 from app.config import BOT_TOKEN, BOT_USERNAME, DEV_AUTH_ENABLED, GEMINI_API_KEY, WEBAPP_URL
 from app.database import SessionLocal
 from app.models import Participant, SantaEvent
-from app.schemas import CreateEventIn, GiftIdeasIn, JoinEventIn, PickNumberIn, ScheduleUpdateIn
+from app.schemas import CreateEventIn, GiftIdeasIn, JoinEventIn, PickNumberIn
 from app.services import (
     as_aware,
     complete_draw_if_ready,
@@ -72,17 +70,43 @@ def health():
     return {"status": "ok", "service": "secret-santa-miniapp"}
 
 
+@router.get("/my/events")
+def get_my_events(
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return every group the current Telegram user has not explicitly left."""
+    rows = db.execute(
+        select(SantaEvent, Participant)
+        .join(Participant, Participant.event_id == SantaEvent.id)
+        .where(
+            Participant.telegram_id == user["id"],
+            Participant.is_active.is_(True),
+        )
+        .order_by(SantaEvent.created_at.desc(), SantaEvent.id.desc())
+    ).all()
+
+    items = []
+    for event, membership in rows:
+        items.append({
+            "code": event.code,
+            "title": event.title,
+            "budget": event.budget,
+            "currency": event.currency,
+            "phase": event_phase(event),
+            "is_leader": event.leader_tg_id == user["id"],
+            "participant_count": _participant_count(db, event.id),
+            "created_at": as_aware(event.created_at).isoformat(),
+        })
+    return {"events": items}
+
+
 @router.post("/events")
 def create_event(
     payload: CreateEventIn,
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    opens_at = payload.opens_at
-    if opens_at.tzinfo is None:
-        opens_at = opens_at.replace(tzinfo=timezone.utc)
-    opens_at = opens_at.astimezone(timezone.utc)
-
     code = _make_code()
     while db.scalar(select(SantaEvent.id).where(SantaEvent.code == code)) is not None:
         code = _make_code()
@@ -93,7 +117,9 @@ def create_event(
         leader_tg_id=user["id"],
         budget=payload.budget,
         currency=payload.currency,
-        opens_at=opens_at,
+        # Kept for backward compatibility with old clients; it no longer opens the draw.
+        opens_at=utc_now(),
+        started_at=None,
     )
     db.add(event)
     db.flush()
@@ -112,6 +138,7 @@ def create_event(
         "title": event.title,
         "invite_url": _invite_url(code),
         "opens_at": as_aware(event.opens_at).isoformat(),
+        "started_at": None,
         "phase": event_phase(event),
     }
 
@@ -121,13 +148,6 @@ def preview_invite(code: str, db: Session = Depends(get_db)):
     event = _get_event(db, code)
     count = _participant_count(db, event.id)
     phase = event_phase(event)
-    participants_started = db.scalar(
-        select(Participant.id).where(
-            Participant.event_id == event.id,
-            Participant.is_active.is_(True),
-            Participant.picked_number.is_not(None),
-        ).limit(1)
-    ) is not None
     return {
         "code": event.code,
         "title": event.title,
@@ -136,7 +156,7 @@ def preview_invite(code: str, db: Session = Depends(get_db)):
         "opens_at": as_aware(event.opens_at).isoformat(),
         "participant_count": count,
         "phase": phase,
-        "joinable": phase != "completed" and not participants_started,
+        "joinable": phase == "upcoming",
     }
 
 
@@ -148,16 +168,10 @@ def join_event(
     db: Session = Depends(get_db),
 ):
     event = _get_event(db, code)
-    if event_phase(event) == "completed":
+    phase = event_phase(event)
+    if phase == "completed":
         raise HTTPException(status_code=409, detail="Bu Secret Santa allaqachon yakunlangan.")
-    started = db.scalar(
-        select(Participant.id).where(
-            Participant.event_id == event.id,
-            Participant.is_active.is_(True),
-            Participant.picked_number.is_not(None),
-        ).limit(1)
-    )
-    if started:
+    if phase != "upcoming":
         raise HTTPException(status_code=409, detail="Raqam tanlash boshlangan. Endi yangi ishtirokchi qo'shib bo'lmaydi.")
 
     existing = db.scalar(select(Participant).where(
@@ -233,8 +247,11 @@ def get_event(
         "budget": event.budget,
         "currency": event.currency,
         "opens_at": as_aware(event.opens_at).isoformat(),
+        "started_at": as_aware(event.started_at).isoformat() if event.started_at else None,
+        "created_at": as_aware(event.created_at).isoformat(),
         "phase": phase,
         "is_leader": event.leader_tg_id == user["id"],
+        "can_start": event.leader_tg_id == user["id"] and phase == "upcoming" and count >= 2,
         "me": {
             "first_name": me.first_name,
             "username": me.username,
@@ -269,12 +286,7 @@ def leave_event(
         raise HTTPException(status_code=404, detail="Siz bu guruh a'zosi emassiz.")
 
     if event.drawn_at is None:
-        someone_picked = db.scalar(select(Participant.id).where(
-            Participant.event_id == event.id,
-            Participant.is_active.is_(True),
-            Participant.picked_number.is_not(None),
-        ).limit(1)) is not None
-        if someone_picked:
+        if event.started_at is not None:
             raise HTTPException(
                 status_code=409,
                 detail="Raqam tanlash boshlangan. Maxfiy taqsimot buzilmasligi uchun hozir guruhdan chiqib bo'lmaydi.",
@@ -309,31 +321,27 @@ def leave_event(
     }
 
 
-@router.patch("/events/{code}/schedule")
-def update_schedule(
+@router.post("/events/{code}/start")
+def start_number_selection(
     code: str,
-    payload: ScheduleUpdateIn,
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     event = _get_event(db, code)
     if event.leader_tg_id != user["id"]:
-        raise HTTPException(status_code=403, detail="Faqat leader jadvalni o'zgartira oladi.")
-    started = db.scalar(
-        select(Participant.id).where(
-            Participant.event_id == event.id,
-            Participant.is_active.is_(True),
-            Participant.picked_number.is_not(None),
-        ).limit(1)
-    )
-    if started or event.drawn_at:
-        raise HTTPException(status_code=409, detail="Raqam tanlash boshlanganidan keyin jadvalni o'zgartirib bo'lmaydi.")
-    opens_at = payload.opens_at
-    if opens_at.tzinfo is None:
-        opens_at = opens_at.replace(tzinfo=timezone.utc)
-    event.opens_at = opens_at.astimezone(timezone.utc)
+        raise HTTPException(status_code=403, detail="Raqam tanlashni faqat leader boshlashi mumkin.")
+    if event.drawn_at is not None:
+        raise HTTPException(status_code=409, detail="Bu Secret Santa allaqachon yakunlangan.")
+    if event.started_at is not None:
+        return {"started": False, "already_started": True, "phase": event_phase(event)}
+
+    count = _participant_count(db, event.id)
+    if count < 2:
+        raise HTTPException(status_code=409, detail="Raqam tanlashni boshlash uchun kamida 2 ishtirokchi kerak.")
+
+    event.started_at = utc_now()
     db.commit()
-    return {"opens_at": as_aware(event.opens_at).isoformat(), "phase": event_phase(event)}
+    return {"started": True, "phase": event_phase(event), "started_at": as_aware(event.started_at).isoformat()}
 
 
 @router.post("/events/{code}/pick")

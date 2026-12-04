@@ -21,9 +21,10 @@ def as_aware(value: datetime) -> datetime:
 
 
 def event_phase(event: SantaEvent) -> str:
+    """The draw opens only after the leader explicitly starts it."""
     if event.drawn_at is not None:
         return "completed"
-    if utc_now() < as_aware(event.opens_at):
+    if event.started_at is None:
         return "upcoming"
     return "picking"
 

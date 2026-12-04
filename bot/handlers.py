@@ -45,7 +45,7 @@ async def help_handler(message: Message) -> None:
         "Qanday ishlaydi?\n"
         "1. Leader yangi Secret Santa guruhini yaratadi.\n"
         "2. Taklif havolasini do'stlariga yuboradi.\n"
-        "3. Belgilangan vaqtda ishtirokchilar raqam tanlaydi.\n"
+        "3. Ishtirokchilar qo‘shilgach, leader “Raqam tanlashni boshlash” tugmasini bosadi.\n"
         "4. Hamma tanlagach, maxfiy taqsimot ochiladi.\n"
         "5. Gemini sovg'a g'oyalarini taklif qiladi.\n\n"
         "Mini App'ni ochish uchun /app buyrug'ini yuboring."

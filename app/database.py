@@ -22,10 +22,26 @@ def init_db() -> None:
     # Import models so SQLAlchemy knows all tables before create_all.
     from app import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
-    # Lightweight migration for databases created by earlier MVP versions.
-    columns = {column["name"] for column in inspect(engine).get_columns("participants")}
-    if "is_active" not in columns:
-        with engine.begin() as connection:
+    # Lightweight migrations for an existing SQLite/PostgreSQL database.
+    participant_columns = {column["name"] for column in inspect(engine).get_columns("participants")}
+    event_columns = {column["name"] for column in inspect(engine).get_columns("santa_events")}
+    with engine.begin() as connection:
+        if "is_active" not in participant_columns:
             connection.execute(text(
                 "ALTER TABLE participants ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"
             ))
+        if "started_at" not in event_columns:
+            # SQLite and PostgreSQL both accept TIMESTAMP WITH TIME ZONE here.
+            connection.execute(text(
+                "ALTER TABLE santa_events ADD COLUMN started_at TIMESTAMP WITH TIME ZONE NULL"
+            ))
+        # Preserve old events where someone had already picked a number.
+        # Old events with no picks become pending and now wait for the leader.
+        connection.execute(text(
+            "UPDATE santa_events SET started_at = COALESCE(drawn_at, CURRENT_TIMESTAMP) "
+            "WHERE started_at IS NULL AND EXISTS ("
+            "SELECT 1 FROM participants "
+            "WHERE participants.event_id = santa_events.id "
+            "AND participants.is_active = TRUE "
+            "AND participants.picked_number IS NOT NULL)"
+        ))

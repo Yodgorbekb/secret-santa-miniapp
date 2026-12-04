@@ -9,10 +9,10 @@
     config: { dev_mode: false },
     activeCode: null,
     event: null,
+    myEvents: [],
     invite: null,
     pollTimer: null,
     toastTimer: null,
-    countdownTimer: null,
     devUserId: '10001',
     devUserName: 'Tester One',
   };
@@ -60,6 +60,8 @@
       "Raqam tanlash boshlangan. Endi yangi ishtirokchi qo'shib bo'lmaydi.": 'apiSelectionStarted',
       'Bu Secret Santa allaqachon yakunlangan.': 'apiCompleted',
       'Raqam tanlash hali ochilmagan yoki allaqachon yakunlangan.': 'apiNotOpen',
+      'Raqam tanlashni boshlash uchun kamida 2 ishtirokchi kerak.': 'apiNeedTwoToStart',
+      'Raqam tanlashni faqat leader boshlashi mumkin.': 'apiLeaderOnlyStart',
       "Siz raqamni tanlab bo'lgansiz.": 'apiAlreadyPicked',
       "Bu raqamni boshqa ishtirokchi tanlab bo'lgan.": 'apiNumberTaken',
       'Bu raqam mavjud emas.': 'apiInvalidNumber',
@@ -81,20 +83,10 @@
     return data;
   }
 
-  function localDateInput(date) {
-    const offset = date.getTimezoneOffset();
-    return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 16);
-  }
-
   function parseAge(value) {
     if (value === '' || value == null) return null;
     const number = Number(value);
     return Number.isInteger(number) ? number : null;
-  }
-
-  function setDefaultSchedule() {
-    const soon = new Date(Date.now() + 5 * 60 * 1000);
-    $('opensAt').value = localDateInput(soon);
   }
 
   function initSnow() {
@@ -122,17 +114,9 @@
     return Number(value).toLocaleString(currentLocale());
   }
 
-  function formatDate(iso) {
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return '—';
-    return new Intl.DateTimeFormat(currentLocale(), { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
-  }
-
   function stopTimers() {
     if (state.pollTimer) clearInterval(state.pollTimer);
-    if (state.countdownTimer) clearInterval(state.countdownTimer);
     state.pollTimer = null;
-    state.countdownTimer = null;
   }
 
   function startPolling() {
@@ -140,23 +124,6 @@
     state.pollTimer = setInterval(() => {
       if (state.activeCode) loadEvent(state.activeCode, true).catch(() => {});
     }, 12000);
-  }
-
-  function startCountdown(iso) {
-    if (state.countdownTimer) clearInterval(state.countdownTimer);
-    const update = () => {
-      const remaining = Math.max(0, new Date(iso).getTime() - Date.now());
-      const days = Math.floor(remaining / 86400000);
-      const hours = Math.floor((remaining % 86400000) / 3600000);
-      const minutes = Math.floor((remaining % 3600000) / 60000);
-      const seconds = Math.floor((remaining % 60000) / 1000);
-      $('countDays').textContent = String(days).padStart(2, '0');
-      $('countHours').textContent = String(hours).padStart(2, '0');
-      $('countMinutes').textContent = String(minutes).padStart(2, '0');
-      $('countSeconds').textContent = String(seconds).padStart(2, '0');
-    };
-    update();
-    state.countdownTimer = setInterval(update, 1000);
   }
 
   function renderParticipants(event) {
@@ -179,7 +146,6 @@
     $('eventCodeBox').textContent = event.code;
     $('eventTitleLabel').textContent = event.title;
     $('eventBudget').textContent = `${formatNumber(event.budget)} ${event.currency}`;
-    $('eventDate').textContent = formatDate(event.opens_at);
     $('eventSubline').textContent = event.phase === 'completed'
       ? t('phaseCompleteDesc')
       : t('eventSubline');
@@ -187,16 +153,25 @@
     $('phasePill').innerHTML = `<i></i>${event.phase === 'completed' ? t('completed') : event.phase === 'picking' ? t('pickingOpen') : t('pending')}`;
     renderParticipants(event);
 
-    $('countdownBox').classList.toggle('hidden', event.phase !== 'upcoming');
+    $('startControls').classList.toggle('hidden', event.phase !== 'upcoming');
+    $('startDrawButton').classList.toggle('hidden', !event.is_leader || event.phase !== 'upcoming');
+    $('startDrawButton').disabled = event.participant_count < 2 || !event.is_leader;
     $('numberPicker').classList.toggle('hidden', !(event.phase === 'picking' && event.my_number == null));
-    $('myPickBox').classList.toggle('hidden', !(event.phase !== 'completed' && event.my_number != null));
+    $('myPickBox').classList.toggle('hidden', !(event.phase === 'picking' && event.my_number != null));
     $('resultPanel').classList.toggle('hidden', !(event.phase === 'completed' && event.recipient));
     $('aiPanel').classList.toggle('hidden', !(event.phase === 'completed' && event.recipient));
 
     if (event.phase === 'upcoming') {
       $('phaseTitle').textContent = t('phaseUpcomingTitle');
-      $('phaseDescription').textContent = t('phaseUpcomingDesc', { date: formatDate(event.opens_at) });
-      startCountdown(event.opens_at);
+      $('phaseDescription').textContent = t('phaseUpcomingDesc');
+      if (event.is_leader) {
+        $('startHint').textContent = event.participant_count >= 2
+          ? t('leaderStartHint')
+          : t('needMoreBeforeStart');
+      } else {
+        $('startHint').textContent = t('waitingLeaderStart');
+      }
+      $('startDrawButton').textContent = t('startNumberSelection');
     } else if (event.phase === 'picking') {
       if (event.participant_count < 2) {
         $('phaseTitle').textContent = t('phaseNeedPerson');
@@ -208,7 +183,6 @@
         $('phaseTitle').textContent = t('phasePickedTitle');
         $('phaseDescription').textContent = t('phasePickedDesc');
       }
-      if (state.countdownTimer) clearInterval(state.countdownTimer);
       $('numberGrid').innerHTML = event.remaining_numbers.map((number) => `<button class="number-card" type="button" data-number="${number}" aria-label="${escapeHtml(t('pickNumberAria', { number }))}">${number}</button>`).join('');
       $('numberGrid').querySelectorAll('button').forEach((button) => {
         button.addEventListener('click', () => chooseNumber(Number(button.dataset.number), button));
@@ -216,20 +190,79 @@
     } else {
       $('phaseTitle').textContent = t('phaseCompleteTitle');
       $('phaseDescription').textContent = t('phaseCompleteDesc');
-      if (state.countdownTimer) clearInterval(state.countdownTimer);
       $('recipientName').textContent = event.recipient?.first_name || 'Secret Santa';
       $('recipientUsername').textContent = event.recipient?.username ? `@${event.recipient.username}` : t('yourRecipient');
       $('recipientAvatar').textContent = '🎁';
     }
 
-    if (event.my_number != null && event.phase !== 'completed') {
+    if (event.my_number != null && event.phase === 'picking') {
       $('myPickBox').innerHTML = `<div class="pick-number">${event.my_number}</div><div><b>${escapeHtml(t('myNumber', { number: event.my_number }))}</b><span>${escapeHtml(t('myNumberHint'))}</span></div>`;
     }
+  }
 
-    const selectionStarted = event.participants.some((p) => p.has_picked);
-    $('scheduleEdit').classList.toggle('hidden', !(event.is_leader && !selectionStarted && event.phase !== 'completed'));
-    if (event.is_leader && !selectionStarted && event.phase !== 'completed') {
-      $('rescheduleAt').value = localDateInput(new Date(event.opens_at));
+  function renderMyGroups(events) {
+    state.myEvents = events;
+    const panel = $('myGroupsPanel');
+    const list = $('myGroupsList');
+    list.innerHTML = '';
+    panel.classList.toggle('hidden', events.length === 0);
+    if (!events.length) return;
+
+    list.innerHTML = events.map((event) => {
+      const role = event.is_leader ? t('leaderLabel') : t('participantRole');
+      const phase = event.phase === 'completed' ? t('completed') : event.phase === 'picking' ? t('pickingOpen') : t('pending');
+      return `<button class="my-group-card" type="button" data-code="${escapeHtml(event.code)}">
+        <span class="my-group-icon">🎄</span>
+        <span class="my-group-copy"><strong>${escapeHtml(event.title)}</strong><small>${escapeHtml(role)} · ${event.participant_count} · ${escapeHtml(phase)}</small></span>
+        <span class="my-group-arrow">↗</span>
+      </button>`;
+    }).join('');
+    list.querySelectorAll('.my-group-card').forEach((button) => {
+      button.addEventListener('click', () => loadEvent(button.dataset.code));
+    });
+  }
+
+  async function refreshMyGroups(autoOpen = false) {
+    try {
+      const result = await api('/api/my/events');
+      const events = Array.isArray(result.events) ? result.events : [];
+      renderMyGroups(events);
+      if (autoOpen && events.length === 1) {
+        await loadEvent(events[0].code);
+        return;
+      }
+      showView('homeView');
+    } catch (error) {
+      showView('homeView');
+      if (error.message) toast(error.message, true);
+    }
+  }
+
+  async function returnHome() {
+    stopTimers();
+    state.activeCode = null;
+    state.event = null;
+    state.invite = null;
+    await refreshMyGroups(false);
+  }
+
+  async function startDraw() {
+    if (!state.activeCode || !state.event?.is_leader) return;
+    const button = $('startDrawButton');
+    button.disabled = true;
+    button.textContent = t('startingSelection');
+    try {
+      await api(`/api/events/${encodeURIComponent(state.activeCode)}/start`, { method: 'POST' });
+      toast(t('selectionStartedToast'));
+      await loadEvent(state.activeCode, true);
+    } catch (error) {
+      toast(error.message, true);
+      await loadEvent(state.activeCode, true).catch(() => {});
+    } finally {
+      if (state.event?.phase === 'upcoming') {
+        button.disabled = state.event.participant_count < 2;
+        button.textContent = t('startNumberSelection');
+      }
     }
   }
 
@@ -290,15 +323,10 @@
   async function onCreate(event) {
     event.preventDefault();
     const title = $('eventTitle').value.trim();
-    const opensAtValue = $('opensAt').value;
-    if (!opensAtValue) return toast(t('chooseSchedule'), true);
-    const opensAt = new Date(opensAtValue);
-    if (Number.isNaN(opensAt.getTime())) return toast(t('invalidDate'), true);
     const payload = {
       title,
       budget: Number($('budget').value),
       currency: $('currency').value,
-      opens_at: opensAt.toISOString(),
       age: parseAge($('leaderAge').value),
       interests: $('leaderInterests').value.trim(),
     };
@@ -334,21 +362,6 @@
       toast(error.message, true);
     } finally {
       button.disabled = false;
-    }
-  }
-
-  async function saveSchedule() {
-    const dateValue = $('rescheduleAt').value;
-    if (!dateValue) return toast(t('chooseNewTime'), true);
-    try {
-      const opensAt = new Date(dateValue);
-      await api(`/api/events/${state.activeCode}/schedule`, {
-        method: 'PATCH', body: JSON.stringify({ opens_at: opensAt.toISOString() }),
-      });
-      toast(t('scheduleUpdated'));
-      await loadEvent(state.activeCode, true);
-    } catch (error) {
-      toast(error.message, true);
     }
   }
 
@@ -433,7 +446,7 @@
       state.event = null;
       state.invite = null;
       closeProfile();
-      showView('homeView');
+      await refreshMyGroups(false);
       if (result.event_deleted) toast(t('eventRemovedToast'));
       else if (result.leadership_transferred) toast(t('leaderTransferToast'));
       else toast(t('leftGroupToast'));
@@ -462,7 +475,6 @@
 
   async function init() {
     initSnow();
-    setDefaultSchedule();
     if (tg) {
       tg.ready();
       tg.expand();
@@ -484,9 +496,9 @@
       if (!code) return toast(t('enterInvite'), true);
       beginJoin(code);
     });
-    $('joinBack').addEventListener('click', () => showView('homeView'));
-    $('eventBack').addEventListener('click', () => { stopTimers(); state.activeCode = null; state.event = null; showView('homeView'); });
-    $('saveSchedule').addEventListener('click', saveSchedule);
+    $('joinBack').addEventListener('click', returnHome);
+    $('eventBack').addEventListener('click', returnHome);
+    $('startDrawButton').addEventListener('click', startDraw);
     $('copyInvite').addEventListener('click', copyInvite);
     $('shareInvite').addEventListener('click', shareInvite);
     $('getIdeas').addEventListener('click', getGiftIdeas);
@@ -496,6 +508,7 @@
     });
     window.addEventListener('secret-santa-language-change', () => {
       if (state.event) renderEvent(state.event);
+      else renderMyGroups(state.myEvents);
     });
     $('profileButton').addEventListener('click', openProfile);
     $('profileClose').addEventListener('click', closeProfile);
@@ -520,6 +533,8 @@
     if (joinCode) {
       $('joinCode').value = joinCode.toUpperCase();
       await beginJoin(joinCode);
+    } else {
+      await refreshMyGroups(true);
     }
   }
 

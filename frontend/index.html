@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101b2b">
+  <meta name="theme-color" content="#080b1b">
   <meta name="description" content="Yangi yil uchun maxfiy Secret Santa sovg'a almashuvi.">
   <title>Secret Santa 🎅</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <link rel="stylesheet" href="/static/styles.css?v=8">
   <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 </head>
 <body>
   <div class="snow-layer" aria-hidden="true" id="snowLayer"></div>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Secret Santa bosh sahifa">
+      <a class="brand" href="#group" id="brandLink" aria-label="Secret Santa bosh sahifa">
         <span class="brand-icon">🎅</span>
         <span>Secret<span class="brand-accent">Santa</span></span>
       </a>
@@ -30,6 +30,16 @@
     </header>
 
     <main>
+      <section id="restoreView" class="view hidden" aria-live="polite">
+        <section class="panel restore-panel">
+          <div class="restore-orb">↻</div>
+          <div class="eyebrow" data-i18n="restoreEyebrow">GROUP CONNECTION</div>
+          <h1 data-i18n="restoreTitle">Guruhingizni qayta yuklayapmiz</h1>
+          <p id="restoreMessage" class="hero-description" data-i18n="restoreDescription">Guruh a’zoligingiz serverdan tekshirilmoqda. Bu guruhdan chiqdingiz degani emas.</p>
+          <button id="retryRestore" class="primary-button" type="button" data-i18n="retryRestore">Qayta urinish</button>
+        </section>
+      </section>
+
       <section id="homeView" class="view">
         <div class="hero">
           <div class="hero-copy">
@@ -138,7 +148,7 @@
 
       <section id="eventView" class="view hidden">
         <div class="event-topline">
-          <button class="back-button" id="eventBack" data-i18n="homeBack">← Bosh sahifa</button>
+          <button class="back-button" id="eventBack" data-i18n="backToGroup">← Guruhga qaytish</button>
           <span class="status-pill" id="phasePill"><i></i> Kutilmoqda</span>
         </div>
         <section class="event-banner">
@@ -153,8 +163,8 @@
 
         <div class="event-layout">
           <div class="event-main-column">
-            <section class="panel schedule-panel" id="schedulePanel">
-              <div class="panel-heading"><div class="heading-icon amber-icon">◷</div><div><h2 id="phaseTitle">Raqamlar ochilishini kuting</h2><p id="phaseDescription">Belgilangan vaqtda maxfiy tanlov boshlanadi.</p></div></div>
+            <section class="panel schedule-panel" id="selectionPanel">
+              <div class="panel-heading"><div class="heading-icon amber-icon">🎲</div><div><h2 id="phaseTitle">Raqam tanlash holati</h2><p id="phaseDescription">Raqamlar faqat leader boshlagandan keyin ochiladi.</p></div></div>
               <div id="startControls" class="start-controls hidden">
                 <p id="startHint" class="field-hint"></p>
                 <button id="startDrawButton" class="primary-button start-draw-button hidden" type="button" data-i18n="startNumberSelection">🎲 Raqam tanlashni boshlash</button>
@@ -224,7 +234,7 @@
     </section>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/i18n.js?v=4"></script>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/i18n.js?v=8"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

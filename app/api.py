@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import secrets
+import os
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from datetime import timedelta
+from pathlib import Path
 
 from app.auth import get_current_user
-from app.config import BOT_TOKEN, BOT_USERNAME, DEV_AUTH_ENABLED, GEMINI_API_KEY, WEBAPP_URL
-from app.database import SessionLocal
+from app.config import APP_VERSION, BOT_TOKEN, BOT_USERNAME, DEV_AUTH_ENABLED, GEMINI_MODEL, GEMINI_API_KEY, WEBAPP_URL
+from app.database import SessionLocal, engine
 from app.models import Participant, SantaEvent
 from app.schemas import CreateEventIn, GiftIdeasIn, JoinEventIn, PickNumberIn
 from app.services import (
@@ -62,12 +65,37 @@ def get_config():
         "dev_mode": DEV_AUTH_ENABLED,
         "bot_configured": bool(BOT_USERNAME and BOT_TOKEN),
         "webapp_url": WEBAPP_URL,
+        "app_version": APP_VERSION,
+        "gemini_configured": bool(GEMINI_API_KEY),
+        "gemini_model": GEMINI_MODEL,
+        "draw_mode": "leader_manual",
     }
 
 
 @router.get("/health")
 def health():
-    return {"status": "ok", "service": "secret-santa-miniapp"}
+    storage = {"dialect": engine.dialect.name}
+    if engine.dialect.name == "sqlite":
+        db_path = Path(engine.url.database).resolve()
+        railway_volume = Path("/app/data").resolve()
+        try:
+            db_path_in_volume = db_path.is_relative_to(railway_volume)
+        except AttributeError:
+            db_path_in_volume = str(db_path).startswith(str(railway_volume) + "/")
+        storage.update({
+            "database_file_exists": db_path.exists(),
+            "database_file_size_bytes": db_path.stat().st_size if db_path.exists() else 0,
+            "database_path_in_railway_volume": db_path_in_volume,
+            "railway_volume_path_exists": railway_volume.exists(),
+            "railway_volume_mount_detected": os.path.ismount(str(railway_volume)),
+        })
+    return {
+        "status": "ok",
+        "service": "secret-santa-miniapp",
+        "version": APP_VERSION,
+        "draw_mode": "leader_manual",
+        "storage": storage,
+    }
 
 
 @router.get("/my/events")
@@ -83,7 +111,7 @@ def get_my_events(
             Participant.telegram_id == user["id"],
             Participant.is_active.is_(True),
         )
-        .order_by(SantaEvent.created_at.desc(), SantaEvent.id.desc())
+        .order_by(Participant.last_seen_at.desc().nullslast(), SantaEvent.created_at.desc(), SantaEvent.id.desc())
     ).all()
 
     items = []
@@ -97,6 +125,7 @@ def get_my_events(
             "is_leader": event.leader_tg_id == user["id"],
             "participant_count": _participant_count(db, event.id),
             "created_at": as_aware(event.created_at).isoformat(),
+            "last_active": membership.last_seen_at is not None,
         })
     return {"events": items}
 
@@ -130,6 +159,7 @@ def create_event(
         username=user.get("username"),
         age=payload.age,
         interests=payload.interests.strip(),
+        last_seen_at=utc_now(),
     )
     db.add(leader)
     db.commit()
@@ -137,7 +167,6 @@ def create_event(
         "code": code,
         "title": event.title,
         "invite_url": _invite_url(code),
-        "opens_at": as_aware(event.opens_at).isoformat(),
         "started_at": None,
         "phase": event_phase(event),
     }
@@ -153,7 +182,6 @@ def preview_invite(code: str, db: Session = Depends(get_db)):
         "title": event.title,
         "budget": event.budget,
         "currency": event.currency,
-        "opens_at": as_aware(event.opens_at).isoformat(),
         "participant_count": count,
         "phase": phase,
         "joinable": phase == "upcoming",
@@ -183,6 +211,7 @@ def join_event(
         existing.interests = payload.interests.strip()
         existing.first_name = user["first_name"]
         existing.username = user.get("username")
+        existing.last_seen_at = utc_now()
         db.commit()
         return {"joined": True, "already_joined": True, "code": event.code}
     if existing and not existing.is_active:
@@ -191,6 +220,7 @@ def join_event(
         existing.interests = payload.interests.strip()
         existing.first_name = user["first_name"]
         existing.username = user.get("username")
+        existing.last_seen_at = utc_now()
         db.commit()
         return {"joined": True, "already_joined": False, "rejoined": True, "code": event.code}
 
@@ -201,6 +231,7 @@ def join_event(
         username=user.get("username"),
         age=payload.age,
         interests=payload.interests.strip(),
+        last_seen_at=utc_now(),
     )
     db.add(person)
     db.commit()
@@ -217,6 +248,11 @@ def get_event(
     me = find_participant(db, event.id, user["id"])
     if not me:
         raise HTTPException(status_code=403, detail="Bu guruh a'zosi emassiz. Avval taklif orqali qo'shiling.")
+
+    now = utc_now()
+    if me.last_seen_at is None or as_aware(me.last_seen_at) < now - timedelta(seconds=30):
+        me.last_seen_at = now
+        db.commit()
 
     participants = db.scalars(
         select(Participant).where(
@@ -246,7 +282,6 @@ def get_event(
         "title": event.title,
         "budget": event.budget,
         "currency": event.currency,
-        "opens_at": as_aware(event.opens_at).isoformat(),
         "started_at": as_aware(event.started_at).isoformat() if event.started_at else None,
         "created_at": as_aware(event.created_at).isoformat(),
         "phase": phase,
@@ -422,11 +457,11 @@ async def gift_ideas(
     recipient = db.get(Participant, me.recipient_id)
     if not recipient:
         raise HTTPException(status_code=404, detail="Sovg'a oluvchi topilmadi.")
-    ideas = await generate_gift_ideas(
+    ideas, ai_enabled = await generate_gift_ideas(
         age=recipient.age,
         budget=event.budget,
         currency=event.currency,
         interests=recipient.interests,
         extra_notes=payload.extra_notes.strip(),
     )
-    return {"ideas": ideas, "ai_enabled": bool(GEMINI_API_KEY)}
+    return {"ideas": ideas, "ai_enabled": ai_enabled, "ai_provider": "gemini" if ai_enabled else "built_in"}

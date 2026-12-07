@@ -40,4 +40,5 @@ class Participant(Base):
     picked_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     recipient_id: Mapped[int | None] = mapped_column(ForeignKey("participants.id"), nullable=True)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")

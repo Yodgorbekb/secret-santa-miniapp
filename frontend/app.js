@@ -18,7 +18,12 @@
   };
 
   function showView(viewId) {
-    ['homeView', 'joinView', 'eventView'].forEach((id) => $(id).classList.toggle('hidden', id !== viewId));
+    if (viewId === 'homeView' && state.activeCode && state.event) viewId = 'eventView';
+    ['restoreView', 'homeView', 'joinView', 'eventView'].forEach((id) => $(id).classList.toggle('hidden', id !== viewId));
+    if (tg?.BackButton) {
+      if (viewId === 'eventView') tg.BackButton.show();
+      else tg.BackButton.hide();
+    }
     $('profileButton').classList.toggle('hidden', viewId !== 'eventView' || !state.event);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -87,6 +92,37 @@
     if (value === '' || value == null) return null;
     const number = Number(value);
     return Number.isInteger(number) ? number : null;
+  }
+
+  const ACTIVE_EVENT_KEY = 'secretSantaActiveEventCode';
+
+  function rememberActiveCode(code) {
+    try {
+      if (code) localStorage.setItem(ACTIVE_EVENT_KEY, code);
+      else localStorage.removeItem(ACTIVE_EVENT_KEY);
+    } catch (_) { /* Storage may be unavailable in restricted webviews. */ }
+  }
+
+  function rememberedActiveCode() {
+    try { return localStorage.getItem(ACTIVE_EVENT_KEY); }
+    catch (_) { return null; }
+  }
+
+  function updateEventUrl(code) {
+    try {
+      const url = new URL(location.href);
+      url.search = '';
+      url.searchParams.set('event', code);
+      history.replaceState({}, '', `${url.pathname}${url.search}`);
+    } catch (_) { /* URL state is a convenience; the server remains the source of truth. */ }
+  }
+
+  function updateHomeUrl() {
+    try {
+      const url = new URL(location.href);
+      url.search = '';
+      history.replaceState({}, '', url.pathname);
+    } catch (_) { /* The server remains the source of truth. */ }
   }
 
   function initSnow() {
@@ -227,23 +263,49 @@
       const result = await api('/api/my/events');
       const events = Array.isArray(result.events) ? result.events : [];
       renderMyGroups(events);
-      if (autoOpen && events.length === 1) {
-        await loadEvent(events[0].code);
+
+      if (autoOpen && events.length > 0) {
+        const preferredCode = rememberedActiveCode();
+        const preferred = events.find((item) => item.code === preferredCode) || events[0];
+        await loadEvent(preferred.code);
         return;
       }
+
+      // Verify a remembered event before treating an empty list as a new user.
+      if (autoOpen && events.length === 0) {
+        const rememberedCode = rememberedActiveCode();
+        if (rememberedCode) {
+          try {
+            await loadEvent(rememberedCode);
+            return;
+          } catch (_) {
+            rememberActiveCode(null);
+          }
+        }
+      }
+
       showView('homeView');
+      updateHomeUrl();
     } catch (error) {
-      showView('homeView');
-      if (error.message) toast(error.message, true);
+      // Auth/network/database errors must not look like a deleted membership.
+      $('restoreMessage').textContent = error.message || t('restoreDescription');
+      showView('restoreView');
+      toast(t('restoreFailed'), true);
     }
   }
 
   async function returnHome() {
-    stopTimers();
-    state.activeCode = null;
-    state.event = null;
-    state.invite = null;
-    await refreshMyGroups(false);
+    // Navigation never leaves a group. Only the confirmed Profile action calls leave.
+    if (state.activeCode) {
+      try { await loadEvent(state.activeCode, true); }
+      catch (error) {
+        $('restoreMessage').textContent = error.message || t('restoreDescription');
+        showView('restoreView');
+        await refreshMyGroups(true);
+      }
+      return;
+    }
+    await refreshMyGroups(true);
   }
 
   async function startDraw() {
@@ -269,6 +331,8 @@
   async function loadEvent(code, silent = false) {
     const event = await api(`/api/events/${encodeURIComponent(code)}`);
     state.activeCode = code;
+    rememberActiveCode(code);
+    updateEventUrl(code);
     $('homeView').classList.add('hidden');
     $('joinView').classList.add('hidden');
     showView('eventView');
@@ -305,18 +369,27 @@
   }
 
   async function beginJoin(code) {
+    const normalizedCode = String(code || '').trim().toUpperCase();
+    if (!normalizedCode) return;
+
+    // The bot's invite link keeps its ?join=CODE query forever. A member who opens
+    // that same link again must go straight into the existing group, not the join form.
     try {
-      const invite = await previewInvite(code);
+      await loadEvent(normalizedCode);
+      return;
+    } catch (_) {
+      // Not a member yet (or event is unavailable): show the invite flow below.
+    }
+
+    try {
+      const invite = await previewInvite(normalizedCode);
       if (!invite.joinable) {
-        try {
-          await loadEvent(code);
-        } catch (_) {
-          toast(t('joinClosed'), true);
-        }
+        toast(t('joinClosed'), true);
+        showView('homeView');
       }
     } catch (error) {
       toast(error.message, true);
-      showView('homeView');
+      await refreshMyGroups(true);
     }
   }
 
@@ -445,8 +518,10 @@
       state.activeCode = null;
       state.event = null;
       state.invite = null;
+      rememberActiveCode(null);
+      updateHomeUrl();
       closeProfile();
-      await refreshMyGroups(false);
+      await refreshMyGroups(true);
       if (result.event_deleted) toast(t('eventRemovedToast'));
       else if (result.leadership_transferred) toast(t('leaderTransferToast'));
       else toast(t('leftGroupToast'));
@@ -478,7 +553,7 @@
     if (tg) {
       tg.ready();
       tg.expand();
-      try { tg.setHeaderColor('#101b2b'); tg.setBackgroundColor('#0b1422'); } catch (_) {}
+      try { tg.setHeaderColor('#090d20'); tg.setBackgroundColor('#080b1b'); } catch (_) {}
     }
 
     try {
@@ -498,6 +573,18 @@
     });
     $('joinBack').addEventListener('click', returnHome);
     $('eventBack').addEventListener('click', returnHome);
+    $('brandLink').addEventListener('click', (event) => {
+      event.preventDefault();
+      returnHome();
+    });
+    $('retryRestore').addEventListener('click', () => refreshMyGroups(true));
+    if (tg?.BackButton) tg.BackButton.onClick(() => returnHome());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        if (state.activeCode) loadEvent(state.activeCode, true).catch(() => refreshMyGroups(true));
+        else refreshMyGroups(true);
+      }
+    });
     $('startDrawButton').addEventListener('click', startDraw);
     $('copyInvite').addEventListener('click', copyInvite);
     $('shareInvite').addEventListener('click', shareInvite);
@@ -529,8 +616,12 @@
     });
 
     const params = new URLSearchParams(location.search);
+    const eventCode = params.get('event');
     const joinCode = params.get('join');
-    if (joinCode) {
+    if (eventCode) {
+      try { await loadEvent(eventCode); }
+      catch (_) { await refreshMyGroups(true); }
+    } else if (joinCode) {
       $('joinCode').value = joinCode.toUpperCase();
       await beginJoin(joinCode);
     } else {

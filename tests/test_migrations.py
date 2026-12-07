@@ -34,12 +34,15 @@ def test_old_database_gets_started_at_without_losing_started_event(tmp_path, mon
     # Emulate the schema deployed by the earlier MVP, before started_at existed.
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE santa_events DROP COLUMN started_at"))
+        connection.execute(text("ALTER TABLE participants DROP COLUMN last_seen_at"))
 
     monkeypatch.setattr(database, "engine", engine)
     database.init_db()
 
     columns = {column["name"] for column in inspect(engine).get_columns("santa_events")}
+    participant_columns = {column["name"] for column in inspect(engine).get_columns("participants")}
     assert "started_at" in columns
+    assert "last_seen_at" in participant_columns
     with Session(engine) as session:
         event = session.scalar(select(SantaEvent).where(SantaEvent.code == "LEGACY1"))
         assert event is not None
@@ -49,3 +52,17 @@ def test_old_database_gets_started_at_without_losing_started_event(tmp_path, mon
         assert participant.picked_number == 1
 
     engine.dispose()
+
+
+def test_relative_sqlite_database_url_resolves_inside_project_root():
+    from app.config import BASE_DIR, _normalise_database_url
+
+    normalized = _normalise_database_url("sqlite:///./data/secretsanta.db")
+    expected = (BASE_DIR / "data" / "secretsanta.db").resolve()
+    assert normalized == f"sqlite:///{expected.as_posix()}"
+
+
+def test_absolute_railway_volume_database_url_is_preserved():
+    from app.config import _normalise_database_url
+
+    assert _normalise_database_url("sqlite:////app/data/secretsanta.db") == "sqlite:////app/data/secretsanta.db"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 from datetime import datetime, timezone
 
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.config import GEMINI_API_KEY, GEMINI_MODEL
 from app.models import Participant, SantaEvent
+
+logger = logging.getLogger(__name__)
 
 
 def utc_now() -> datetime:
@@ -58,7 +61,7 @@ def _fallback_gift_ideas(age: int | None, budget: float, currency: str, interest
     age_note = f"Taxminiy yosh: {age}. " if age else "Yosh ko'rsatilmagan. "
     interest_note = f"Qiziqishlar: {interests}. " if interests else "Qiziqishlar ko'rsatilmagan. "
     return (
-        "Gemini API kaliti ulanmagan, shu sababli oddiy tavsiyalar ko'rsatilmoqda.\n\n"
+        "AI tavsiyalari hozir mavjud emas. Quyidagi zaxira g'oyalar budjet va qiziqishlarni hisobga oladi.\n\n"
         f"{age_note}{interest_note}Budjet: {budget:,.0f} {currency}.\n\n"
         "1. **Shaxsiylashtirilgan sovg'a** — ism yozilgan krujka, daftar yoki kalit osma.\n"
         "2. **Qiziqishiga mos to'plam** — kitob + xatcho'p, rasm chizish anjomlari yoki stol o'yini.\n"
@@ -68,7 +71,7 @@ def _fallback_gift_ideas(age: int | None, budget: float, currency: str, interest
     )
 
 
-def _generate_with_gemini(age: int | None, budget: float, currency: str, interests: str, extra_notes: str) -> str:
+def _generate_with_gemini(model: str, age: int | None, budget: float, currency: str, interests: str, extra_notes: str) -> str:
     from google import genai
 
     client = genai.Client(api_key=GEMINI_API_KEY)
@@ -83,22 +86,47 @@ Interests: {interests or 'not provided'}
 Additional notes: {extra_notes or 'none'}
 Use a numbered list and add one short tip for choosing the best item.
 """
-    response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-    result = (response.text or "").strip()
-    return result or _fallback_gift_ideas(age, budget, currency, interests)
+    response = client.models.generate_content(model=model, contents=prompt)
+    return (response.text or "").strip()
 
 
-async def generate_gift_ideas(age: int | None, budget: float, currency: str, interests: str, extra_notes: str) -> str:
+async def generate_gift_ideas(
+    age: int | None,
+    budget: float,
+    currency: str,
+    interests: str,
+    extra_notes: str,
+) -> tuple[str, bool]:
+    """Return (ideas, used_gemini); Gemini failures never break the Secret Santa flow."""
     if not GEMINI_API_KEY:
-        return _fallback_gift_ideas(age, budget, currency, interests)
-    try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(_generate_with_gemini, age, budget, currency, interests, extra_notes),
-            timeout=25,
-        )
-    except Exception:
-        # Keep the core Secret Santa app usable even if the external AI service is unavailable.
-        return _fallback_gift_ideas(age, budget, currency, interests)
+        return _fallback_gift_ideas(age, budget, currency, interests), False
+
+    # Use Gemini 4 Hydrogen by default. If Railway still has an old/invalid model
+    # name, retry Gemini 4 Hydrogen and then the stable Gemini 3.8 Flash model.
+    models_to_try = list(dict.fromkeys(
+        model for model in [GEMINI_MODEL, "gemini-4-hydrogen", "gemini-3.8-flash"] if model
+    ))
+    for model in models_to_try:
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _generate_with_gemini, model, age, budget, currency, interests, extra_notes
+                ),
+                timeout=22,
+            )
+            if result:
+                return result, True
+            logger.warning("Gemini returned an empty response for model %s", model)
+        except Exception as exc:  # API key, model access, quota, network or timeout.
+            reason = str(exc).replace(GEMINI_API_KEY, "[REDACTED]")[:240]
+            logger.warning(
+                "Gemini request failed for model %s (%s): %s",
+                model,
+                type(exc).__name__,
+                reason or "no diagnostic message",
+            )
+
+    return _fallback_gift_ideas(age, budget, currency, interests), False
 
 
 def find_participant(db: Session, event_id: int, telegram_id: int) -> Participant | None:

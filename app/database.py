@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from pathlib import Path
 
 from app.config import DATABASE_URL
 
@@ -11,6 +12,8 @@ normalized_database_url = DATABASE_URL
 if normalized_database_url.startswith("postgresql://"):
     normalized_database_url = normalized_database_url.replace("postgresql://", "postgresql+psycopg://", 1)
 engine = create_engine(normalized_database_url, connect_args=connect_args, pool_pre_ping=True)
+if engine.dialect.name == "sqlite":
+    print(f"SQLite database path: {Path(engine.url.database).resolve()}")
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
@@ -29,6 +32,10 @@ def init_db() -> None:
         if "is_active" not in participant_columns:
             connection.execute(text(
                 "ALTER TABLE participants ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE"
+            ))
+        if "last_seen_at" not in participant_columns:
+            connection.execute(text(
+                "ALTER TABLE participants ADD COLUMN last_seen_at TIMESTAMP WITH TIME ZONE NULL"
             ))
         if "started_at" not in event_columns:
             # SQLite and PostgreSQL both accept TIMESTAMP WITH TIME ZONE here.

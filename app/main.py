@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import router as api_router
-from app.config import BOT_MODE, BOT_TOKEN, BOT_WEBHOOK_SECRET, WEBAPP_URL
+from app.config import APP_VERSION, BOT_MODE, BOT_TOKEN, BOT_WEBHOOK_SECRET, WEBAPP_URL
 from app.database import init_db
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Secret Santa Mini App",
     description="Telegram Secret Santa bot and Mini App backend",
-    version="1.1.0",
+    version=APP_VERSION,
     lifespan=lifespan,
 )
 app.include_router(api_router)

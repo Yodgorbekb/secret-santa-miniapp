@@ -54,6 +54,7 @@ def make_event(client):
     })
     assert response.status_code == 200, response.text
     assert response.json()["phase"] == "upcoming"
+    assert "opens_at" not in response.json()
     return response.json()["code"]
 
 
@@ -203,3 +204,82 @@ def test_new_participants_cannot_join_after_leader_starts(client_and_user):
     user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
     left = client.post(f"/api/events/{code}/leave")
     assert left.status_code == 409
+
+
+def test_opening_existing_member_event_restores_membership_after_reopening(client_and_user):
+    client, user = client_and_user
+    code = make_event(client)
+
+    # Reopening the old /?join=CODE invite should work by loading the member route.
+    reopened = client.get(f"/api/events/{code}")
+    assert reopened.status_code == 200
+    assert reopened.json()["code"] == code
+    assert reopened.json()["is_leader"] is True
+
+    groups = client.get("/api/my/events").json()["events"]
+    assert len(groups) == 1
+    assert groups[0]["code"] == code
+    assert groups[0]["last_active"] is True
+
+
+def test_home_navigation_does_not_change_membership_and_only_leave_endpoint_exits(client_and_user):
+    client, user = client_and_user
+    code = make_event(client)
+
+    # App reload/home navigation is represented by re-reading the active groups.
+    before = client.get("/api/my/events").json()["events"]
+    assert len(before) == 1 and before[0]["code"] == code
+
+    # Nothing changes server-side unless the explicit profile leave endpoint is called.
+    after = client.get("/api/my/events").json()["events"]
+    assert len(after) == 1 and after[0]["code"] == code
+    assert client.get(f"/api/events/{code}").status_code == 200
+
+
+def test_final_number_pick_does_not_call_gemini_and_gift_endpoint_falls_back(client_and_user, monkeypatch):
+    import asyncio
+    import app.api as api_module
+
+    client, user = client_and_user
+    code = make_event(client)
+    calls = []
+
+    async def fake_gift_ideas(**kwargs):
+        calls.append(kwargs)
+        return "Zaxira sovg'a tavsiyalari", False
+
+    monkeypatch.setattr(api_module, "generate_gift_ideas", fake_gift_ideas)
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    assert client.post(f"/api/invites/{code}/join", json={"age": 22, "interests": "music"}).status_code == 200
+
+    user.update({"id": 501, "first_name": "Leader User", "username": "leader_user"})
+    assert client.post(f"/api/events/{code}/start").status_code == 200
+    first_pick = client.post(f"/api/events/{code}/pick", json={"number": 1})
+    assert first_pick.status_code == 200
+    assert calls == []  # Picking a number is independent from Gemini.
+
+    user.update({"id": 502, "first_name": "Second User", "username": "second_user"})
+    second_pick = client.post(f"/api/events/{code}/pick", json={"number": 2})
+    assert second_pick.status_code == 200
+    assert second_pick.json()["draw_completed"] is True
+    assert calls == []
+
+    gift_response = client.post(f"/api/events/{code}/gift-ideas", json={"extra_notes": "compact"})
+    assert gift_response.status_code == 200, gift_response.text
+    assert gift_response.json()["ai_enabled"] is False
+    assert gift_response.json()["ai_provider"] == "built_in"
+    assert "Zaxira" in gift_response.json()["ideas"]
+    assert len(calls) == 1
+
+
+def test_health_reports_manual_draw_release():
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["version"] == "1.3.0"
+    assert response.json()["draw_mode"] == "leader_manual"
+    assert response.json()["storage"]["dialect"] == "sqlite"
+    assert "database_path_in_railway_volume" in response.json()["storage"]

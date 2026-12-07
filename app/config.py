@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+APP_VERSION = "1.3.0"
 load_dotenv(BASE_DIR / ".env")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -19,8 +20,29 @@ if BOT_WEBHOOK_SECRET and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", BOT_WEBHOOK_
     raise ValueError("BOT_WEBHOOK_SECRET faqat A-Z, a-z, 0-9, _ va - belgilaridan iborat bo'lsin.")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/secretsanta.db").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip()
+def _normalise_database_url(value: str) -> str:
+    """Resolve relative SQLite paths from the app root, independent of cwd.
+
+    With Railway WORKDIR=/app and a Volume mounted at /app/data,
+    sqlite:///./data/secretsanta.db always points into that persistent Volume.
+    """
+    value = value.strip()
+    if not value.startswith("sqlite:///"):
+        return value
+    raw_path = value.removeprefix("sqlite:///")
+    if raw_path == ":memory:":
+        return value
+    path = Path(raw_path)
+    if not path.is_absolute():
+        path = BASE_DIR / path
+    path = path.resolve()
+    return f"sqlite:///{path.as_posix()}"
+
+
+DATABASE_URL = _normalise_database_url(
+    os.getenv("DATABASE_URL", "sqlite:///./data/secretsanta.db")
+)
 DEV_AUTH_ENABLED = os.getenv("DEV_AUTH_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 INIT_DATA_MAX_AGE_SECONDS = int(os.getenv("INIT_DATA_MAX_AGE_SECONDS", "86400"))
 
